@@ -31,7 +31,10 @@ Every version is pinned exactly (spec 09 §0 rule 4). Update this file whenever 
 |---|---|---|
 | github.com/spf13/cobra | v1.10.2 | gpucloud-cli |
 | k8s.io/apimachinery | v0.37.2 (v0.37.3 was under two weeks old) | gpucloud-api (quantity parsing); later hub and agent use the same minor for client-go and api |
-| github.com/jxdn/gpucloud-api | v0.0.2 | gpucloud-hub, gpucloud-agent, gpucloud-cli (v0.0.1 was withdrawn: same code, rewritten commit metadata) |
+| github.com/jxdn/gpucloud-api | v0.1.0 | gpucloud-hub (from T03) |
+| github.com/jxdn/gpucloud-api | v0.0.2 | gpucloud-agent, gpucloud-cli until they use the shared types (v0.0.1 was withdrawn: same code, rewritten commit metadata) |
+| modernc.org/sqlite | v1.62.0 (v1.63.0 was under two weeks old) | gpucloud-hub (pure Go, no CGO) |
+| github.com/stretchr/testify | v1.12.1 | gpucloud-hub tests (`require`) |
 
 ## npm packages (gpucloud-portal)
 
