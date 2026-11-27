@@ -521,7 +521,7 @@ CREATE INDEX events_cluster ON events(cluster_id, id DESC);
 ### 6.5 Store rules
 - Every endpoint create, or delete request, **bumps `clusters.desired_revision` in the same transaction**, then calls `notifier.Notify(clusterID)` after commit.
 - Deleting an endpoint sets `deleting=1`, `phase='Deleting'`. The row is hard-deleted when the agent's `presentEndpointIds` no longer contains it (§9.4), or immediately if the cluster has never connected.
-- Deleting a cluster deletes its row (cascade removes endpoints), closes its tunnel session, and records `cluster.deleted`. It does **not** uninstall anything from the cluster (the README explains `kubectl delete -f <install url>`).
+- Deleting a cluster deletes its row (cascade removes endpoints), closes its tunnel session, and records `cluster.deleted`. It does **not** uninstall anything from the cluster (the install URL stops working once the cluster is deleted, so the README explains removing the agent by label: `kubectl delete namespace,clusterrole,clusterrolebinding -l app.kubernetes.io/name=hub-agent`).
 
 ---
 
