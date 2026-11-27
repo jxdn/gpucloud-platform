@@ -36,6 +36,7 @@ Every version is pinned exactly (spec 09 §0 rule 4). Update this file whenever 
 | modernc.org/sqlite | v1.62.0 (v1.63.0 was under two weeks old) | gpucloud-hub (pure Go, no CGO) |
 | github.com/stretchr/testify | v1.12.1 | gpucloud-hub tests (`require`) |
 | github.com/go-chi/chi/v5 | v5.5.0 | gpucloud-hub (HTTP router) |
+| golang.org/x/crypto | v0.59.0 (released 2026-11-11) | gpucloud-hub: `argon2` only (password hashing, doc 10 §4.1). Raises the hub's indirect golang.org/x/sys to v0.50.0 (2026-11-06) |
 
 ## npm packages (gpucloud-portal)
 
