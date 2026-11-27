@@ -35,6 +35,7 @@ Every version is pinned exactly (spec 09 §0 rule 4). Update this file whenever 
 | github.com/jxdn/gpucloud-api | v0.0.2 | gpucloud-agent, gpucloud-cli until they use the shared types (v0.0.1 was withdrawn: same code, rewritten commit metadata) |
 | modernc.org/sqlite | v1.62.0 (v1.63.0 was under two weeks old) | gpucloud-hub (pure Go, no CGO) |
 | github.com/stretchr/testify | v1.12.1 | gpucloud-hub tests (`require`) |
+| github.com/go-chi/chi/v5 | v5.5.0 | gpucloud-hub (HTTP router) |
 
 ## npm packages (gpucloud-portal)
 
