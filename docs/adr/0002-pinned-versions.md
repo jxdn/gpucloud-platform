@@ -1,0 +1,42 @@
+# ADR 0002: Pinned versions
+
+**Status:** living document · **Started:** 2026-11-27
+
+Every version is pinned exactly (spec 09 §0 rule 4). Update this file whenever a pin changes, in the same commit.
+
+## Toolchains
+
+| Tool | Version | Where it is pinned |
+|---|---|---|
+| Go language version | 1.27.0 | `go` directive in each `go.mod` |
+| Go toolchain | go1.27.4 | `toolchain` directive in each `go.mod` (fetched automatically by older local Go) |
+| Node.js | 26.13.1 (LTS) | `gpucloud-portal/.nvmrc` |
+| golangci-lint | v2.15.0 | CI (`golangci-lint-action` `version:`); local install should match |
+| kind | v0.33.0 | local install; dev scripts (T24) will check it |
+| shellcheck | preinstalled on `ubuntu-24.04` runners; 0.11.0 locally | gpucloud-platform CI |
+
+## GitHub Actions
+
+| Action | Version |
+|---|---|
+| actions/checkout | v7.0.1 |
+| actions/setup-go | v7.0.0 (v7.1.0 was under two weeks old at pin time) |
+| actions/setup-node | v7.1.0 |
+| golangci/golangci-lint-action | v9.3.0 |
+| Runner image | ubuntu-24.04 |
+
+## Go modules
+
+| Module | Version | Used by |
+|---|---|---|
+| github.com/spf13/cobra | v1.10.2 | gpucloud-cli |
+| github.com/jxdn/gpucloud-api | v0.0.2 | gpucloud-hub, gpucloud-agent, gpucloud-cli (v0.0.1 was withdrawn: same code, rewritten commit metadata) |
+
+## npm packages (gpucloud-portal)
+
+Exact versions are recorded in `gpucloud-portal/package.json` and `package-lock.json`, installed with
+`npm install --save-exact --before=<date two weeks earlier>` so nothing newer than two weeks is pulled in.
+
+## To pin later
+
+Inference runtime images (vLLM, llama.cpp), kubectl in the hub image, Caddy, base images (`debian:bookworm-slim`, distroless). Pin them in the tasks that introduce them (T11, T12, T23, T24).
