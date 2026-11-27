@@ -571,10 +571,10 @@ POST /api/v1/clusters
 
 201
 {
-  "cluster": {"id":"c-k3j9x2m4pq","name":"edge-1","status":"Pending","nodeCount":0,"gpuAllocatable":0,"createdAt":"2026-11-27T10:00:00Z"},
+  "cluster": {"id":"c-k3jax2m4pq","name":"edge-1","status":"Pending","nodeCount":0,"gpuAllocatable":0,"createdAt":"2026-11-27T10:00:00Z"},
   "token": "9f3c...64 hex chars...",
-  "installUrl": "http://localhost:8080/api/v1/clusters/c-k3j9x2m4pq/install.yaml?token=9f3c...",
-  "installCommand": "curl -fsSL --cacert gpucloud-ca.pem 'https://localhost:8443/api/v1/clusters/c-k3j9x2m4pq/install.yaml?token=9f3c...' | kubectl apply -f -",
+  "installUrl": "http://localhost:8080/api/v1/clusters/c-k3jax2m4pq/install.yaml?token=9f3c...",
+  "installCommand": "curl -fsSL --cacert gpucloud-ca.pem 'https://localhost:8443/api/v1/clusters/c-k3jax2m4pq/install.yaml?token=9f3c...' | kubectl apply -f -",
   "caRequired": true
 }
 ```
@@ -582,11 +582,11 @@ POST /api/v1/clusters
 Create inference:
 ```http
 POST /api/v1/inference
-{"clusterId":"c-k3j9x2m4pq","name":"qwen-small","runtime":"llamacpp",
+{"clusterId":"c-k3jax2m4pq","name":"qwen-small","runtime":"llamacpp",
  "model":"Qwen/Qwen2.5-0.5B-Instruct-GGUF:qwen2.5-0.5b-instruct-q4_k_m.gguf"}
 
 201
-{"id":"ep-7hd2kq9wzn","clusterId":"c-k3j9x2m4pq","clusterName":"edge-1","name":"qwen-small",
+{"id":"ep-7hd2kq9wzn","clusterId":"c-k3jax2m4pq","clusterName":"edge-1","name":"qwen-small",
  "runtime":"llamacpp","model":"Qwen/...:...gguf","gpus":0,"replicas":1,"phase":"Pending",
  "message":"waiting for agent","readyReplicas":0,
  "url":"http://localhost:8080/ep/ep-7hd2kq9wzn/v1", "createdAt":"...","updatedAt":"..."}

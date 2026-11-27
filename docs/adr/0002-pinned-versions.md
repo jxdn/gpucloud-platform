@@ -30,6 +30,7 @@ Every version is pinned exactly (spec 09 §0 rule 4). Update this file whenever 
 | Module | Version | Used by |
 |---|---|---|
 | github.com/spf13/cobra | v1.10.2 | gpucloud-cli |
+| k8s.io/apimachinery | v0.37.2 (v0.37.3 was under two weeks old) | gpucloud-api (quantity parsing); later hub and agent use the same minor for client-go and api |
 | github.com/jxdn/gpucloud-api | v0.0.2 | gpucloud-hub, gpucloud-agent, gpucloud-cli (v0.0.1 was withdrawn: same code, rewritten commit metadata) |
 
 ## npm packages (gpucloud-portal)
