@@ -591,6 +591,7 @@ New hub env vars:
 | `HUB_TOKEN_MAX_TTL` | `8760h` (1 y) | |
 | `HUB_TOKEN_ALLOW_NO_EXPIRY` | `false` | |
 | `HUB_LOCAL_LOGIN_ENABLED` | `true` | Set `false` to hide local login from the page once LDAP works. The break-glass admin can still log in via `/login?provider=local` |
+| `HUB_TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDRs of proxies (the gateway) whose `X-Forwarded-For` is trusted. The client IP for events and login rate limits is the TCP peer, or, when the peer is trusted, the right-most `X-Forwarded-For` entry that is not a trusted proxy. Compose and `dev-up.sh` set it to the gateway's network (T24) |
 | `HUB_LDAP_<ID>_BIND_PASSWORD` | n/a | Referenced by `bindPasswordEnv` |
 
 `auth.yaml` full shape:
