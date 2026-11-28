@@ -318,6 +318,7 @@ Every `sync.interval`, for each enabled user of this provider who has a live ses
 - Fields: name (required, unique per user), optional `expiresAt` (default **90 days**, max 1 year, or no expiry only if the admin setting `HUB_TOKEN_ALLOW_NO_EXPIRY=true`), `lastUsedAt` (updated at most once per minute).
 - A token acts with the owner's **current** role. Disabled owner → token rejected (`401`).
 - Shown **once** at creation. Users list/revoke their own tokens. Admins can list and revoke anyone's.
+- **Per-user cap:** at most **50** active tokens per user (non-ephemeral and unexpired; a hub constant). Creating one more, through `POST /api/v1/tokens` or `POST /api/v1/auth/token` (`hubctl login`), answers `409 {"code":"conflict"}` telling the user to revoke an old token first. Ephemeral web-shell tokens (§9.4) and expired tokens don't count.
 - Accepted on: `/api/v1/*`, `/k8s/*`, `/ep/*`, as `Authorization: Bearer hub_pat_...`. OpenAI SDK clients work by setting `api_key="hub_pat_..."`.
 
 ---
