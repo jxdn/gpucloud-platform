@@ -60,11 +60,13 @@ Enforce in **one place**: `authz.Can(user, action) bool`, called by a chi middle
 
 Kubernetes role mapping (bindings created by the agent install manifest, §9.3):
 
-| Hub role | Impersonated group | Bound to ClusterRole |
-|---|---|---|
-| admin | `hub:admins` | `cluster-admin` |
-| operator | `hub:operators` | `edit` |
-| viewer | `hub:viewers` | `view` |
+| Hub role | Impersonated group | Bound to ClusterRole | Scope |
+|---|---|---|---|
+| admin | `hub:admins` | `cluster-admin` | whole cluster (ClusterRoleBinding) |
+| operator | `hub:operators` | `edit` | `hub-workloads` only (RoleBinding) |
+| viewer | `hub:viewers` | `view` | `hub-workloads` only (RoleBinding) |
+
+Clusters are shared by many users, so operators and viewers are limited to the `hub-workloads` namespace (human decision 2026-11-28). A cluster-wide `edit` would let an operator read the agent's token in `hub-system` and take over the cluster's tunnel. Per-user or per-team namespaces come later.
 
 ---
 
@@ -367,11 +369,11 @@ Remove the agent's `cluster-admin` binding. Instead render:
 - `ClusterRoleBinding hub-agent` → SA `hub-system/hub-agent`.
 - `Role hub-agent-workloads` in `hub-workloads`: all verbs on `deployments` (apps) and `services`; `get`/`list`/`watch` on `pods` and `pods/log`; `get`/`list`/`watch` on `events`.
 - `RoleBinding hub-agent-workloads` → SA.
-- Role group bindings: `ClusterRoleBinding hub-admins` (Group `hub:admins` → `cluster-admin`), `hub-operators` (Group `hub:operators` → `edit`), `hub-viewers` (Group `hub:viewers` → `view`).
+- Role group bindings: `ClusterRoleBinding hub-admins` (Group `hub:admins` → `cluster-admin`); `RoleBinding hub-operators` in `hub-workloads` (Group `hub:operators` → ClusterRole `edit`); `RoleBinding hub-viewers` in `hub-workloads` (Group `hub:viewers` → ClusterRole `view`). No hub group other than `hub:admins` is bound cluster-wide.
 
 Update the install golden file accordingly.
 
-> Note: `edit` and `view` don't include nodes or cluster-scoped resources. That's intentional Kubernetes behaviour. Operators and viewers see namespaced resources only.
+> Note: operators and viewers see only `hub-workloads` (no nodes, no cluster-scoped resources, no other namespaces), so `kubectl get pods -A` is Forbidden for them; `hubctl kubeconfig` sets `hub-workloads` as the context's default namespace. The e2e suite checks that an operator gets Forbidden on `kubectl -n hub-system get secret hub-agent`.
 
 ### 9.4 Web terminal (replaces doc 09 §10 steps 1–2)
 - Route requires role **admin** (plus the CSRF Origin check).
