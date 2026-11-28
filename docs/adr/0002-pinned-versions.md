@@ -40,12 +40,28 @@ Every version is pinned exactly (spec 09 §0 rule 4). Update this file whenever 
 | golang.org/x/crypto | v0.59.0 (released 2026-11-11) | gpucloud-hub: `argon2` only (password hashing, doc 10 §4.1). Raises the hub's indirect golang.org/x/sys to v0.50.0 (2026-11-06) |
 | github.com/coder/websocket | v1.8.15 (released 2026-06-15) | gpucloud-api `tunnel` (T07): WebSocket accept/dial, `NetConn` for yamux; hub and agent through it. Agent tests use it for WebSocket echoes |
 | github.com/hashicorp/yamux | v0.1.2 (released 2024-09-06, the latest tag) | gpucloud-api `tunnel` (T07): stream multiplexing over the WebSocket |
+| k8s.io/streaming, github.com/mxk/go-flowrate | v0.37.2 (released 2026-08-09) and v0.0.0-20140419014527-cca7078d478f (2014-04-19); indirect, not chosen | gpucloud-agent (T08): pulled in by apimachinery v0.37.2 `pkg/util/proxy` (`UpgradeAwareHandler`, the kube proxy). Versions fixed by apimachinery's go.mod |
 | golang.org/x/term | v0.48.0 (released 2026-11-09) | gpucloud-cli: hidden password prompt for `hubctl login` and `hubctl user passwd` (doc 10 §0.1). Requires golang.org/x/sys v0.50.0 (2026-11-06) |
 
 ## npm packages (gpucloud-portal)
 
 Exact versions are recorded in `gpucloud-portal/package.json` and `package-lock.json`, installed with
 `npm install --save-exact --before=<date two weeks earlier>` so nothing newer than two weeks is pulled in.
+
+| Package | Version (published) | Used for |
+|---|---|---|
+| react-router | 8.5.1 (2026-10-27) | T19: routing (`createBrowserRouter`) |
+| @tanstack/react-query | 5.107.1 (2026-11-06) | T19: server state, polling |
+| tailwindcss, @tailwindcss/vite (dev) | 4.3.5 (2026-11-06) | T19: styling (Tailwind v4 Vite plugin) |
+| @radix-ui/react-slot | 1.5.0 (2026-10-12) | T19: shadcn/ui runtime dependency (`asChild`) |
+| class-variance-authority | 0.7.1 (2024-11-26) | T19: shadcn/ui runtime dependency (variants) |
+| clsx | 2.1.1 (2024-04-23) | T19: shadcn/ui runtime dependency (`cn`) |
+| tailwind-merge | 3.7.0 (2026-09-12) | T19: shadcn/ui runtime dependency (`cn`) |
+| lucide-react | 1.72.0 (2026-11-11) | T19: icons (shadcn/ui's default icon library) |
+| @types/node (dev) | 26.6.6 (2026-10-28) | T19: types for `vite.config.ts` and the `node:test` unit tests |
+
+Go tool for the portal: `github.com/gzuidhof/tygo` v0.2.21 (2026-02-03), pinned with a `tool` directive in
+`gpucloud-portal/gen/go.mod` (T19, `make gen`). That module also pins the gpucloud-api version from `GPUCLOUD_API_VERSION`.
 
 ## Container images
 
@@ -55,6 +71,8 @@ Pinned by tag and digest (`repo:tag@sha256:...`, the multi-arch index digest).
 |---|---|---|---|---|
 | vllm/vllm-openai | v0.33.0 (v0.34.0, 2026-11-16, was under two weeks old) | `sha256:d825baf9ce4b1b6bfc5ecc7b79880c7e6748c65a72d697ce3d47607aafa84c6e` | 2026-11-02 (image pushed) | gpucloud-hub `internal/desired` (T11): `vllm` runtime. Flags verified in T12 (below) |
 | ghcr.io/ggml-org/llama.cpp | server-v1.0.0-b12359-b1b770d (llama.cpp v1.0.0, CPU server image; b12375, 2026-11-14, was at the two-week line, so not used) | `sha256:e3032ea0712da96dec820c770626385de4322dd06619fb5829256a504bbc9375` | 2026-11-13 | gpucloud-hub `internal/desired` (T11): `llamacpp` runtime. Flags verified in T12 (below) |
+| node | 26.13.1-alpine3.24 (Node 26.13.1 released 2026-11-10) | `sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5` | 2026-11-11 (image pushed) | gpucloud-portal `Dockerfile` (T19): build stage only |
+| caddy | 2.11.9-alpine (Caddy v2.11.9 tagged 2026-11-04) | `sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0` | 2026-11-13 (image pushed) | gpucloud-portal `Dockerfile` (T19): static file server with SPA fallback, run as uid 10001 |
 
 ### Runtime flags (T12, verified 2026-11-28)
 
