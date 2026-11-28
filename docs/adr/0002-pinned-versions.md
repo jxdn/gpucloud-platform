@@ -59,6 +59,8 @@ Exact versions are recorded in `gpucloud-portal/package.json` and `package-lock.
 | tailwind-merge | 3.7.0 (2026-09-12) | T19: shadcn/ui runtime dependency (`cn`) |
 | lucide-react | 1.72.0 (2026-11-11) | T19: icons (shadcn/ui's default icon library) |
 | @types/node (dev) | 26.6.6 (2026-10-28) | T19: types for `vite.config.ts` and the `node:test` unit tests |
+| @radix-ui/react-dialog | 1.3.1 (2026-10-12) | T20: shadcn/ui Dialog (Add cluster, Delete cluster); pulls in Radix internals plus react-remove-scroll, aria-hidden, focus guards, all resolved with `--before` |
+| @radix-ui/react-tabs | 1.2.1 (2026-10-12) | T20: shadcn/ui Tabs (cluster detail page) |
 
 Go tool for the portal: `github.com/gzuidhof/tygo` v0.2.21 (2026-02-03), pinned with a `tool` directive in
 `gpucloud-portal/gen/go.mod` (T19, `make gen`). That module also pins the gpucloud-api version from `GPUCLOUD_API_VERSION`.
