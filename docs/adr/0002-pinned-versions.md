@@ -29,16 +29,16 @@ Every version is pinned exactly (spec 09 §0 rule 4). Update this file whenever 
 
 | Module | Version | Used by |
 |---|---|---|
-| github.com/spf13/cobra | v1.10.2 | gpucloud-cli |
+| github.com/spf13/cobra | v1.10.2 (released 2025-12-03) | gpucloud-cli (T09: command tree) |
 | k8s.io/apimachinery | v0.37.2 (v0.37.3 was under two weeks old) | gpucloud-api (quantity parsing); gpucloud-agent (T06). Hub and agent use the same minor for client-go and api |
 | k8s.io/client-go | v0.37.2 (released 2026-10-28; matches apimachinery) | gpucloud-agent (T06): clientset, discovery, fake clientset in tests. Its own go.mod fixes the indirect versions (golang.org/x/net v0.57.0, golang.org/x/oauth2 v0.36.0, k8s.io/klog/v2 v2.140.0, ...) |
 | k8s.io/api | v0.37.2 (released 2026-10-28) | gpucloud-agent (T06): core/v1 types |
-| github.com/jxdn/gpucloud-api | v0.2.0 | gpucloud-hub (v0.1.0 from T03, v0.2.0 from AUTH-01); gpucloud-agent (T06) |
-| github.com/jxdn/gpucloud-api | v0.0.2 | gpucloud-cli until it uses the shared types (v0.0.1 was withdrawn: same code, rewritten commit metadata) |
+| github.com/jxdn/gpucloud-api | v0.2.0 | gpucloud-hub (v0.1.0 from T03, v0.2.0 from AUTH-01); gpucloud-agent (T06); gpucloud-cli (T09). v0.0.1 was withdrawn (same code, rewritten commit metadata) |
 | modernc.org/sqlite | v1.62.0 (v1.63.0 was under two weeks old) | gpucloud-hub (pure Go, no CGO) |
-| github.com/stretchr/testify | v1.12.1 | gpucloud-hub and gpucloud-agent tests (`require`) |
+| github.com/stretchr/testify | v1.12.1 | gpucloud-hub, gpucloud-agent and gpucloud-cli tests (`require`) |
 | github.com/go-chi/chi/v5 | v5.5.0 | gpucloud-hub (HTTP router) |
 | golang.org/x/crypto | v0.59.0 (released 2026-11-11) | gpucloud-hub: `argon2` only (password hashing, doc 10 §4.1). Raises the hub's indirect golang.org/x/sys to v0.50.0 (2026-11-06) |
+| golang.org/x/term | v0.48.0 (released 2026-11-09) | gpucloud-cli: hidden password prompt for `hubctl login` and `hubctl user passwd` (doc 10 §0.1). Requires golang.org/x/sys v0.50.0 (2026-11-06) |
 
 ## npm packages (gpucloud-portal)
 
