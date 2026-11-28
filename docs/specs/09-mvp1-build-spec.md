@@ -94,7 +94,7 @@ flowchart LR
   B --> SPA & API & SH
   C --> API & K8SP
   APP --> EPP
-  SH -->|kubectl with KUBECONFIG → loopback| K8SP
+  SH -->|kubectl with KUBECONFIG → HUB_INTERNAL_URL (https)| K8SP
   K8SP --> REG
   EPP --> REG
   API --> DB
@@ -127,7 +127,7 @@ Inside the agent, the HTTP server routes:
 | M4 | **SQLite (pure-Go driver) instead of Postgres** | Single binary, zero infra. All SQL lives behind a `store` package so Postgres can replace it later |
 | M5 | **Hub renders plain Deployment + Service objects; agent applies with server-side apply** | No Helm SDK. Full-state desired list plus label-based pruning, same idea as the Phase 1 plan's bundles |
 | M6 | **Inference exposed via hub proxy only** | Works on any cluster (kind, private EKS) with zero cluster networking. Cluster-native ingress comes later |
-| M7 | **Web terminal = PTY on the hub running restricted bash with only kubectl on PATH**, `KUBECONFIG` pointing at the hub's own `/k8s/{id}` proxy over loopback | Simplest way to support interactive `kubectl exec -it` in a browser. **Not a security boundary**, so it is **admin-only** (doc 10 §9.4). Replace with per-session sandbox pods later |
+| M7 | **Web terminal = PTY on the hub running restricted bash with only kubectl on PATH**, `KUBECONFIG` pointing at the hub's own `/k8s/{id}` proxy through `HUB_INTERNAL_URL` (https, doc 11 §2.5) | Simplest way to support interactive `kubectl exec -it` in a browser. **Not a security boundary**, so it is **admin-only** (doc 10 §9.4). Replace with per-session sandbox pods later |
 | M8 | **kubectl via Kubernetes impersonation [AUTH]**. The agent ServiceAccount can only impersonate the three hub groups plus manage `hub-workloads` | Cluster RBAC enforces each user's role and audit logs show real users (doc 10 §9) |
 | M9 | **Go for all backend code, React + Vite + TypeScript for portal** | As agreed in the Phase 1 plan |
 
@@ -767,12 +767,13 @@ Rendered YAML (multi-document, in this order), golden-tested:
    ```yaml
    apiVersion: v1
    kind: Config
-   clusters: [{name: <clusterName>, cluster: {server: "<HUB_INTERNAL_URL>/k8s/<clusterId>"}}]
+   clusters: [{name: <clusterName>, cluster: {server: "<HUB_INTERNAL_URL>/k8s/<clusterId>", certificate-authority-data: <HUB_AGENT_CA_FILE, if set>}}]
    contexts: [{name: <clusterName>, context: {cluster: <clusterName>, namespace: default}}]
    current-context: <clusterName>
    users: [{name: hub, user: {token: <ephemeral token>}}]
    ```
    **[AUTH]** The context references user `hub`. The token is an ephemeral 1-hour API token for the admin, created here and deleted when the shell ends (doc 10 §9.4).
+   **[TLS]** `HUB_INTERNAL_URL` must be `https://` (doc 11 §2.5): kubectl won't send a bearer token over plain http, so a loopback `http://` URL fails every command with 401.
 3. Start `bash --restricted --noprofile --norc -i` under a PTY (`pty.StartWithSize`) with an environment containing **only**: `PATH=<HUB_SHELL_BIN_DIR>`, `HOME=<tmpdir>`, `KUBECONFIG=<tmpdir>/kubeconfig`, `TERM=xterm-256color`, `PS1=<clusterName> $ `, `LANG=C.UTF-8`. Set `Setpgid: true` so the whole process group can be killed.
 4. `HUB_SHELL_BIN_DIR` contains only `kubectl` (symlink or binary). In the container image this is `/opt/hub-shell/bin`. For local dev the Makefile creates `./.dev/shell-bin/kubectl` → the user's kubectl.
 5. **Wire protocol:**
@@ -912,7 +913,7 @@ Each task: **Goal** · **Files** · **Details** · **Accept** (must pass before 
 
 **T04: Hub server skeleton**
 - Files: `cmd/hub/main.go`, `internal/hub/config`, `internal/hub/server/{server,respond,spa}.go`, `portal/embed.go`, `portal/dist/index.html` placeholder.
-- Config env vars: `HUB_LISTEN_ADDR` (default `127.0.0.1:8080`; Dockerfile sets `0.0.0.0:8080`), `HUB_PUBLIC_URL` (`https://localhost:8443`), `HUB_AGENT_URL` (default = public), **[TLS]** `HUB_AGENT_CA_FILE` (optional), `HUB_ALLOW_INSECURE_HTTP` (false; the hub refuses non-https public/agent URLs unless true, tests only), `HUB_INTERNAL_URL` (default `http://127.0.0.1:<port>`), `HUB_DATA_DIR` (`./data`), `HUB_AGENT_IMAGE` (`hub-agent:dev`), `HUB_MOCK_IMAGE` (`hub-mockllm:dev`), `HUB_ENABLE_MOCK_RUNTIME` (false), `HUB_SHELL_BIN_DIR` (`/opt/hub-shell/bin`), `HUB_SHELL_MAX_SESSIONS` (10), `HUB_SHELL_IDLE_TIMEOUT` (30m), `LOG_LEVEL` (info), `LOG_FORMAT` (`auto` = text on a terminal, JSON otherwise, per §3; or `json` / `text`).
+- Config env vars: `HUB_LISTEN_ADDR` (default `127.0.0.1:8080`; Dockerfile sets `0.0.0.0:8080`), `HUB_PUBLIC_URL` (`https://localhost:8443`), `HUB_AGENT_URL` (default = public), **[TLS]** `HUB_AGENT_CA_FILE` (optional), `HUB_ALLOW_INSECURE_HTTP` (false; the hub refuses non-https public/agent URLs unless true, tests only), `HUB_INTERNAL_URL` (default = public; must be `https://` unless `HUB_ALLOW_INSECURE_HTTP`, doc 11 §2.5), `HUB_DATA_DIR` (`./data`), `HUB_AGENT_IMAGE` (`hub-agent:dev`), `HUB_MOCK_IMAGE` (`hub-mockllm:dev`), `HUB_ENABLE_MOCK_RUNTIME` (false), `HUB_SHELL_BIN_DIR` (`/opt/hub-shell/bin`), `HUB_SHELL_MAX_SESSIONS` (10), `HUB_SHELL_IDLE_TIMEOUT` (30m), `LOG_LEVEL` (info), `LOG_FORMAT` (`auto` = text on a terminal, JSON otherwise, per §3; or `json` / `text`).
 - Graceful shutdown on SIGTERM (10 s).
 - Accept: `/healthz`, `/readyz` respond. `/` serves the placeholder. `/clusters/anything` serves `index.html`. Unknown `/api/v1/x` returns a JSON 404.
 

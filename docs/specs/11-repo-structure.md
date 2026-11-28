@@ -101,7 +101,7 @@ Local dev can't use sslip.io: `127-0-0-1.sslip.io` would point the agent pod at 
 In all modes: listen on 443 (8443 locally), redirect HTTP to HTTPS, minimum TLS 1.2, and the routing from §2.2.
 
 #### Hub changes
-- **Refuse to start** if `HUB_PUBLIC_URL` or `HUB_AGENT_URL` is not `https://`, unless `HUB_ALLOW_INSECURE_HTTP=true`. Only Go tests set it; compose and dev never do.
+- **Refuse to start** if `HUB_PUBLIC_URL`, `HUB_AGENT_URL` or `HUB_INTERNAL_URL` is not `https://`, unless `HUB_ALLOW_INSECURE_HTTP=true`. Only Go tests set it; compose and dev never do.
 - New `HUB_AGENT_CA_FILE` (optional): PEM bundle that agents and clients need to trust the gateway. When set:
   - the install manifest Secret gets `HUB_CA_PEM` with its contents;
   - `GET /ca.pem` (public) serves it, and `GET /api/v1/system/ca` returns `{pem, sha256}`;
@@ -109,7 +109,7 @@ In all modes: listen on 443 (8443 locally), redirect HTTP to HTTPS, minimum TLS 
 - **Install command changes** (`CreateClusterResponse.installCommand`, doc 09 §5). `kubectl apply -f <url>` can't take a custom CA, so the command becomes a pipe:
   - Public CA: `curl -fsSL '<InstallURL>' | kubectl apply -f -`
   - Private CA: `curl -fsSL --cacert gpucloud-ca.pem '<InstallURL>' | kubectl apply -f -`. The dialog tells the user to download the CA first and check the fingerprint. Add `caRequired: bool` to `CreateClusterResponse`.
-- The web shell's kubeconfig keeps using `HUB_INTERNAL_URL` (`http://127.0.0.1:<port>`): that's loopback inside the hub container, so no TLS is needed.
+- The web shell's kubeconfig points kubectl at `HUB_INTERNAL_URL` (default: `HUB_PUBLIC_URL`), which **must be `https://`**: kubectl refuses to send a bearer token to a plain `http://` server, so a loopback `http://127.0.0.1:<port>` URL makes every shell command fail with 401. When `HUB_AGENT_CA_FILE` is set, its contents go into the kubeconfig as `certificate-authority-data`; verification is never skipped. The hub must be able to reach this URL from inside its own container, and the gateway's certificate must cover its host. With compose and `dev-up.sh` the public URL is `https://localhost:8443`, which inside the hub container is the hub itself, so they set `HUB_INTERNAL_URL=https://gateway:8443` (the leaf certificate already covers `gateway`).
 
 #### Agent changes
 - New optional env `HUB_CA_PEM` (from the install Secret). If set, append it to the system cert pool and use that pool for the WebSocket dial and the HTTP client (`tunnel.Dial` gets a `RootCAs` option). Minimum TLS 1.2. **Never** skip verification.
@@ -125,7 +125,7 @@ In all modes: listen on 443 (8443 locally), redirect HTTP to HTTPS, minimum TLS 
 1. Create the kind cluster.
 2. Start the `gateway` container on network `kind` with `GATEWAY_TLS=internal`, `GATEWAY_HOST=localhost`, `GATEWAY_EXTRA_NAMES=gateway 127.0.0.1`, published on `127.0.0.1:8443`. Caddy data lives in volume `gateway-data`, so the dev CA stays the same across restarts.
 3. Wait for the root CA, then `docker cp` it to `.dev/ca.pem`.
-4. Start hub and portal with `HUB_PUBLIC_URL=https://localhost:8443`, `HUB_AGENT_URL=https://gateway:8443` and `HUB_AGENT_CA_FILE` pointing at the mounted CA.
+4. Start hub and portal with `HUB_PUBLIC_URL=https://localhost:8443`, `HUB_AGENT_URL=https://gateway:8443`, `HUB_INTERNAL_URL=https://gateway:8443` (the web shell, see Hub changes above) and `HUB_AGENT_CA_FILE` pointing at the mounted CA.
 5. Optional `make trust-ca` adds `.dev/ca.pem` to the macOS keychain so browsers stop warning. It asks for the user's password, so the human runs it; scripts never do. Firefox uses its own certificate store.
 
 #### e2e changes
