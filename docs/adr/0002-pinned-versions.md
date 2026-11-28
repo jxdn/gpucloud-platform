@@ -53,8 +53,61 @@ Pinned by tag and digest (`repo:tag@sha256:...`, the multi-arch index digest).
 
 | Image | Tag | Digest | Released | Used by |
 |---|---|---|---|---|
-| vllm/vllm-openai | v0.33.0 (v0.34.0, 2026-11-16, was under two weeks old) | `sha256:d825baf9ce4b1b6bfc5ecc7b79880c7e6748c65a72d697ce3d47607aafa84c6e` | 2026-11-02 (image pushed) | gpucloud-hub `internal/desired` (T11): `vllm` runtime. Flags still to verify in T12 |
-| ghcr.io/ggml-org/llama.cpp | server-v1.0.0-b12359-b1b770d (llama.cpp v1.0.0, CPU server image; b12375, 2026-11-14, was at the two-week line, so not used) | `sha256:e3032ea0712da96dec820c770626385de4322dd06619fb5829256a504bbc9375` | 2026-11-13 | gpucloud-hub `internal/desired` (T11): `llamacpp` runtime. Flags still to verify in T12 |
+| vllm/vllm-openai | v0.33.0 (v0.34.0, 2026-11-16, was under two weeks old) | `sha256:d825baf9ce4b1b6bfc5ecc7b79880c7e6748c65a72d697ce3d47607aafa84c6e` | 2026-11-02 (image pushed) | gpucloud-hub `internal/desired` (T11): `vllm` runtime. Flags verified in T12 (below) |
+| ghcr.io/ggml-org/llama.cpp | server-v1.0.0-b12359-b1b770d (llama.cpp v1.0.0, CPU server image; b12375, 2026-11-14, was at the two-week line, so not used) | `sha256:e3032ea0712da96dec820c770626385de4322dd06619fb5829256a504bbc9375` | 2026-11-13 | gpucloud-hub `internal/desired` (T11): `llamacpp` runtime. Flags verified in T12 (below) |
+
+### Runtime flags (T12, verified 2026-11-28)
+
+Verified from primary sources at the exact pins instead of `docker run --help` (the images were not pulled):
+the upstream repo at the tag the image was built from, plus the image config (entrypoint, env, user, labels)
+read from the registry by digest. The hub sets only the container `args`, so the image's `ENTRYPOINT` runs them.
+
+**vllm/vllm-openai:v0.33.0** (index `sha256:d825baf9...`; amd64 and arm64). The image labels
+`org.opencontainers.image.revision` and `ai.vllm.build.commit` are `4ba787ec9959e566d3b587a796dff07673324da5`,
+the commit tag `v0.33.0` points to. Built with `--target vllm-openai` (`.buildkite/release-pipeline.yaml`) and
+re-tagged by `.buildkite/scripts/publish-release-images.sh`.
+
+| Fact | Verified value | Source (vllm-project/vllm @ v0.33.0) |
+|---|---|---|
+| Entrypoint | `["vllm", "serve"]`; no `Cmd`; runs as root (`USER vllm` is commented out); workdir `/vllm-workspace` | `docker/Dockerfile` (stage `vllm-openai`); image config |
+| Model | first positional argument, `vllm serve [model_tag] [options]`. `--model` still parses but logs a deprecation warning ("will be removed in a future version") and is hidden from `vllm serve --help` | `vllm/entrypoints/common/cli_args.py` (`make_arg_parser`), `vllm/entrypoints/cli/serve.py`, `vllm/utils/argparse_utils.py` (`parse_args`), `vllm/engine/arg_utils.py` |
+| `--served-model-name` | exists (ModelConfig). Requires the model as the first positional argument, else `ValueError` | `vllm/engine/arg_utils.py`, `vllm/utils/argparse_utils.py` |
+| `--host`, `--port` | exist (FrontendArgs: `host` default none, `port` default 8000) | `vllm/entrypoints/common/cli_args.py` |
+| Health | `GET /health`: 200, or 503 when the engine is dead | `vllm/entrypoints/serve/instrumentator/health.py` |
+| HF cache | no `HF_HOME`/`HF_HUB_CACHE` in the image env, so as root the cache is `/root/.cache/huggingface` (docs mount exactly that path) | image config; `docs/deployment/docker.md` |
+| Optional flags for `extraArgs` (not passed by default) | `--tensor-parallel-size`/`-tp`, `--gpu-memory-utilization`, `--dtype`, `--max-model-len`, `--trust-remote-code` exist | `vllm/engine/arg_utils.py` |
+
+Rendered args: `{model} --served-model-name {name} --host 0.0.0.0 --port 8000` (changed in T12 from
+`--model {model} ...`). A model starting with `-` is rejected at render time, since vLLM would read it as an option
+and serve its default model.
+
+**ghcr.io/ggml-org/llama.cpp:server-v1.0.0-b12359-b1b770d** (index `sha256:e3032ea0...`; amd64, arm64, s390x).
+The index annotation `org.opencontainers.image.revision` is `b1b770d90d94cad9e9ea5b993bdbc383a522fb28`, which both
+tag `b12359` and annotated tag `v1.0.0` point to. The tag format is `server` + `-` + the source tag
+(`v1.0.0-b12359-b1b770d`, from `.github/actions/get-tag-name`), see `.github/workflows/docker.yml`.
+
+| Fact | Verified value | Source (ggml-org/llama.cpp @ b12359) |
+|---|---|---|
+| Entrypoint | `["/app/llama-server"]`; no `Cmd`; runs as root; workdir `/app`; image env `LLAMA_ARG_HOST=0.0.0.0`, `LLAMA_ARG_PORT=8080` (CLI flags override env) | `.devops/cpu.Dockerfile` (stage `server`); `common/arg.cpp` (`common_params_parse_ex`: config, then env, then argv); image config |
+| `--hf-repo` | `-hf`, `-hfr`, `--hf-repo <user>/<model>[:quant]` | `common/arg.cpp` |
+| `--hf-file` | `-hff`, `--hf-file FILE`, overrides the quant in `--hf-repo` | `common/arg.cpp` |
+| `--alias` | `-a`, `--alias STRING` (comma-separated aliases, used by the API) | `common/arg.cpp` |
+| `--host`, `--port` | exist (defaults 127.0.0.1 and 8080) | `common/arg.cpp` |
+| `--ctx-size` | `-c`, `--ctx-size N` (default 0 = from the model) | `common/arg.cpp`, `common/common.h` |
+| `LLAMA_CACHE` | first in the lookup order for the Hugging Face download cache (then `HF_HUB_CACHE`, `HF_HOME`, ...) and for the llama.cpp cache directory | `common/hf-cache.cpp`, `common/common.cpp` (`fs_get_cache_directory`) |
+| Health | `GET /health` (and `/v1/health`), no API key; 503 "Loading model" until the model is loaded | `tools/server/server.cpp`, `tools/server/server-http.cpp` |
+| HTTPS downloads | built with `LLAMA_OPENSSL=ON` (default) and `libssl-dev` in the build stage | `CMakeLists.txt`, `.devops/cpu.Dockerfile` |
+
+Rendered args unchanged: `--hf-repo {repo} --hf-file {file} --alias {name} --host 0.0.0.0 --port 8080 --ctx-size 4096`,
+env `LLAMA_CACHE=/models`. The default model hint's file `qwen2.5-0.5b-instruct-q4_k_m.gguf` exists in
+`Qwen/Qwen2.5-0.5B-Instruct-GGUF` on Hugging Face.
+
+Not verified (needs a cluster run, T24 e2e or a GPU node):
+- The flags were not executed; no `--help` output was captured from the images.
+- That the llama.cpp runtime image has a CA bundle for HTTPS downloads (it installs `curl`, which normally pulls in
+  `ca-certificates`, but the image filesystem was not inspected).
+- vLLM on a GPU: the image is CUDA 13.0.2 (`NVIDIA_REQUIRE_CUDA=cuda>=13.0`, `VLLM_ENABLE_CUDA_COMPATIBILITY=0`), so the
+  node's NVIDIA driver must support CUDA 13.0. The minimum driver version was not checked.
 
 ## To pin later
 

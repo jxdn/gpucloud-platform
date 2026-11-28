@@ -228,7 +228,7 @@ Original single-repo structure (files may be split further if they grow past abo
 │   │   │   ├── render.go             # endpoint → []unstructured objects
 │   │   │   ├── state.go              # DesiredState for a cluster
 │   │   │   ├── notifier.go           # per-cluster change broadcaster for long-poll
-│   │   │   └── testdata/*.golden.yaml
+│   │   │   └── testdata/*.golden.json
 │   │   ├── status/ingest.go          # apply AgentStatus to DB, emit events, finish deletions
 │   │   ├── install/
 │   │   │   ├── manifest.go           # render agent install YAML
@@ -630,7 +630,7 @@ The kubeconfig server URL is `{base}/k8s/{clusterId}`. kubectl accepts a path pr
 | RequiresGPU / DefaultGPUs | true / 1 | false / 0 | false / 0 |
 | Default CPU / Memory requests | `4` / `16Gi` | `1` / `2Gi` | `50m` / `32Mi` |
 | ModelHint | `Qwen/Qwen2.5-1.5B-Instruct` | `Qwen/Qwen2.5-0.5B-Instruct-GGUF:qwen2.5-0.5b-instruct-q4_k_m.gguf` | `anything` |
-| Args (before ExtraArgs) | `--model {model} --served-model-name {name} --host 0.0.0.0 --port 8000` | `--hf-repo {repo} --hf-file {file} --alias {name} --host 0.0.0.0 --port 8080 --ctx-size 4096` | `--model-name {name} --port 8000` |
+| Args (before ExtraArgs) | `{model} --served-model-name {name} --host 0.0.0.0 --port 8000` (model first: the image entrypoint is `vllm serve`; `--model` is deprecated in v0.33.0, verified in T12) | `--hf-repo {repo} --hf-file {file} --alias {name} --host 0.0.0.0 --port 8080 --ctx-size 4096` | `--model-name {name} --port 8000` |
 | Health path | `/health` | `/health` | `/health` |
 | Extra volumes | `/dev/shm` (emptyDir Memory, sizeLimit `8Gi`), `/root/.cache/huggingface` (emptyDir) | `/models` (emptyDir), env `LLAMA_CACHE=/models` | none |
 
@@ -663,7 +663,7 @@ app.kubernetes.io/managed-by: hub
 
 **Service `inf-{name}`**: `ClusterIP`, port `8000` named `http`, `targetPort: http`, same selector.
 
-Golden tests: `testdata/vllm.golden.yaml`, `llamacpp.golden.yaml`, `mock.golden.yaml`, regenerated with `go test ./internal/hub/desired -update`.
+Golden tests: `testdata/*.golden.json` (the agent receives JSON) for each runtime with and without GPUs and extras, regenerated with `go test ./internal/desired -update` (gpucloud-hub).
 
 ### 8.3 Desired state for a cluster (`desired/state.go`)
 `DesiredState{Revision: clusters.desired_revision, Namespace: "hub-workloads", Objects: all rendered objects of non-deleting endpoints, sorted by (kind, name)}`.
@@ -956,7 +956,7 @@ Each task: **Goal** · **Files** · **Details** · **Accept** (must pass before 
 - Accept: golden tests for all three runtimes (with and without GPUs, with extra args and env). The spec-hash changes when the spec changes. `/api/v1/runtimes` hides mock unless enabled.
 
 **T12: Verify third-party runtime flags**
-- Run `docker run --rm <pinned vllm image> --help` and the llama.cpp server `--help`. Confirm every flag in §8.1. Update `runtimes.go` and the golden files if needed. Record in ADR 0002.
+- Confirm every flag in §8.1 against the runtime source at the pinned tag and the image config (entrypoint, env) read from the registry by digest; done this way in T12 instead of pulling the multi-GB images with `docker run --help`. Update `runtimes.go` and the golden files if needed. Record in ADR 0002.
 - Accept: ADR updated with the exact images and verified flags.
 
 **T13: Inference API + desired-state long-poll**
