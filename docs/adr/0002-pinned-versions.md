@@ -12,7 +12,7 @@ Every version is pinned exactly (spec 09 §0 rule 4). Update this file whenever 
 | Go toolchain | go1.27.4 | `toolchain` directive in each `go.mod` (fetched automatically by older local Go) |
 | Node.js | 26.13.1 (LTS) | `gpucloud-portal/.nvmrc` |
 | golangci-lint | v2.15.0 | CI (`golangci-lint-action` `version:`); local install should match |
-| kind | v0.33.0 | local install; dev scripts (T24) will check it |
+| kind | v0.33.0 (released 2026-08-26) | local install; `scripts/dev-up.sh` (T24) warns on another version. Its node image is pinned below (`KIND_NODE_IMAGE`) |
 | shellcheck | preinstalled on `ubuntu-24.04` runners; 0.11.0 locally | gpucloud-platform CI |
 | kubectl (hub image) | v1.37.2 (released 2026-10-28; v1.37.3, 2026-11-25, was under two weeks old). sha256 linux/amd64 `c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4`, linux/arm64 `fcc16f63186659d9722014b7e02d5fdd2d4e669cb8c0ab66365d7d3b8ba03509` (from `dl.k8s.io/.../kubectl.sha256`, checked with `sha256sum -c` at build time) | gpucloud-hub `Dockerfile` (T23): `KUBECTL_VERSION` and `KUBECTL_SHA256_*` build args; installed at `/opt/hub-shell/bin/kubectl` for the web shell. Matches the client-go minor (v0.37) |
 | Docker buildx | v0.39.1 locally; preinstalled on `ubuntu-24.04` runners | `make images` in gpucloud-hub and gpucloud-agent (T23) |
@@ -25,7 +25,7 @@ Every version is pinned exactly (spec 09 §0 rule 4). Update this file whenever 
 | actions/setup-go | v7.0.0 (v7.1.0 was under two weeks old at pin time) |
 | actions/setup-node | v7.1.0 |
 | golangci/golangci-lint-action | v9.3.0 |
-| docker/setup-qemu-action | v4.4.0 (released 2026-09-15), with `image: tonistiigi/binfmt:qemu-v10.2.3@sha256:...` (Container images below). gpucloud-hub and gpucloud-agent CI `images` job (T23) |
+| docker/setup-qemu-action | v4.4.0 (released 2026-09-15), with `image: tonistiigi/binfmt:qemu-v10.2.3@sha256:...` (Container images below). gpucloud-hub and gpucloud-agent CI `images` job (T23), gpucloud-portal CI `images` job (T24) |
 | Runner image | ubuntu-24.04 |
 
 ## Go modules
@@ -80,12 +80,13 @@ Pinned by tag and digest (`repo:tag@sha256:...`, the multi-arch index digest).
 | vllm/vllm-openai | v0.33.0 (v0.34.0, 2026-11-16, was under two weeks old) | `sha256:d825baf9ce4b1b6bfc5ecc7b79880c7e6748c65a72d697ce3d47607aafa84c6e` | 2026-11-02 (image pushed) | gpucloud-hub `internal/desired` (T11): `vllm` runtime. Flags verified in T12 (below) |
 | ghcr.io/ggml-org/llama.cpp | server-v1.0.0-b12359-b1b770d (llama.cpp v1.0.0, CPU server image; b12375, 2026-11-14, was at the two-week line, so not used) | `sha256:e3032ea0712da96dec820c770626385de4322dd06619fb5829256a504bbc9375` | 2026-11-13 | gpucloud-hub `internal/desired` (T11): `llamacpp` runtime. Flags verified in T12 (below) |
 | node | 26.13.1-alpine3.24 (Node 26.13.1 released 2026-11-10) | `sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5` | 2026-11-11 (image pushed) | gpucloud-portal `Dockerfile` (T19): build stage only |
-| caddy | 2.11.9-alpine (Caddy v2.11.9 tagged 2026-11-04) | `sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0` | 2026-11-13 (image pushed) | gpucloud-portal `Dockerfile` (T19): static file server with SPA fallback, run as uid 10001 |
+| caddy | 2.11.9-alpine (Caddy v2.11.9 tagged 2026-11-04) | `sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0` | 2026-11-13 (image pushed) | gpucloud-portal `Dockerfile` (T19): static file server with SPA fallback, run as uid 10001. The same pin is the **gateway** image (T24): `GATEWAY_IMAGE` in gpucloud-platform `versions.env` (used by `scripts/dev-up.sh`) and `deploy/compose/compose.yaml`; change all three together |
 | golang | 1.27.4-bookworm (the go.mod toolchain; the tag was rebuilt on 2026-11-24, under two weeks old, so the earlier build is pinned) | `sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea` | 2026-11-10 (image created; digest from docker-library/repo-info history) | gpucloud-hub `Dockerfile`, gpucloud-agent `Dockerfile.agent` and `Dockerfile.mockllm` (T23): build stages only, run on the build platform with `GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0`; the hub's kubectl download stage also uses it (for `curl` and `sha256sum`) |
 | debian | bookworm-20261104-slim (spec 09 §3 base; `bookworm-20261123-slim` was under two weeks old) | `sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc` | 2026-11-05 (image pushed) | gpucloud-hub `Dockerfile` (T23): runtime. Adds apt package `ca-certificates=20250419~deb12u2` (bookworm-security, uploaded 2026-10-20); bash 5.2.15 comes with the base. If Debian replaces that package version the build fails: bump it here and in the Dockerfile |
 | gcr.io/distroless/static-debian13 | nonroot (no versioned tag upstream; the digest is the pin). Spec 09 §3 names `static-debian12`, but upstream stopped updating it on 2026-08-21 and tags it `deprecated-public-image-*`, so debian13 is used. The 2026-11-22 build was under two weeks old | `sha256:aafe993665bf6200db38a02c11a9351e782a84b6a45e7f33b6695638c88e3931` | 2026-11-12 (uploaded to gcr.io) | gpucloud-agent `Dockerfile.agent` and `Dockerfile.mockllm` (T23): runtime, user 65532 |
-| moby/buildkit | v0.35.0 (released 2026-11-11; v0.35.1, 2026-11-19, was under two weeks old) | `sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb` | 2026-11-11 (image pushed) | `BUILDKIT_IMAGE` in the gpucloud-hub and gpucloud-agent Makefiles (T23): image of the `gpucloud-multiarch` docker-container builder that `make images` creates on first use |
-| tonistiigi/binfmt | qemu-v10.2.3 (the latest tag) | `sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0` | 2026-06-08 (image pushed) | gpucloud-hub and gpucloud-agent CI `images` job (T23): QEMU for the arm64 build on amd64 runners, via docker/setup-qemu-action |
+| moby/buildkit | v0.35.0 (released 2026-11-11; v0.35.1, 2026-11-19, was under two weeks old) | `sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb` | 2026-11-11 (image pushed) | `BUILDKIT_IMAGE` in the gpucloud-hub and gpucloud-agent Makefiles (T23) and the gpucloud-portal Makefile (T24): image of the `gpucloud-multiarch` docker-container builder that `make images` creates on first use |
+| tonistiigi/binfmt | qemu-v10.2.3 (the latest tag) | `sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0` | 2026-06-08 (image pushed) | gpucloud-hub and gpucloud-agent CI `images` job (T23), gpucloud-portal CI `images` job (T24): QEMU for the arm64 build on amd64 runners, via docker/setup-qemu-action |
+| kindest/node | v1.37.0 (the default node image of kind v0.33.0, listed in its release notes; newer v1.37 patch images are not published by kind for v0.33.0) | `sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5` | 2026-08-26 (image pushed) | gpucloud-platform `versions.env` `KIND_NODE_IMAGE` (T24): node of the `edge-1` kind cluster that `scripts/dev-up.sh` creates (`kind create cluster --image`) |
 
 ### Runtime flags (T12, verified 2026-11-28)
 
@@ -142,4 +143,4 @@ Not verified (needs a cluster run, T24 e2e or a GPU node):
 
 ## To pin later
 
-The gateway's Caddy image and the kind node image. Pin them in T24.
+Nothing open. (The gateway's Caddy image and the kind node image were pinned in T24.)

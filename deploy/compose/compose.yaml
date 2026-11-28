@@ -1,0 +1,70 @@
+# NUS-IT GPU Cloud on a single VM: gateway (Caddy, HTTPS) + hub + portal
+# (doc 11 §1, §2.2, §2.5). Start it with ./up.sh, which exports the internal
+# CA before the hub needs it. Settings come from .env (copy .env.example).
+#
+# GATEWAY_TLS=acme      Let's Encrypt for GATEWAY_HOST; ports 80 and 443 must be public.
+# GATEWAY_TLS=internal  Caddy's own CA; up.sh copies its root to ./ca/ca.pem for the hub,
+#                       which hands it to agents (HUB_CA_PEM) and serves it at /ca.pem.
+# GATEWAY_TLS=files     your certificate in ./certs/cert.pem + ./certs/key.pem; put the CA
+#                       chain in ./ca/ca.pem if it is not publicly trusted.
+name: gpucloud
+
+services:
+  gateway:
+    # Same pin as GATEWAY_IMAGE in versions.env (ADR 0002): change both together.
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      GATEWAY_TLS: ${GATEWAY_TLS:?set GATEWAY_TLS in .env}
+      GATEWAY_HOST: ${GATEWAY_HOST:?set GATEWAY_HOST in .env}
+      GATEWAY_EXTRA_NAMES: ${GATEWAY_EXTRA_NAMES:-}
+    volumes:
+      - ../gateway/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/certs:ro
+      - gateway-data:/data
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    networks:
+      default:
+        # The hub's web shell reaches the gateway by the public name, so the
+        # certificate matches without leaving the VM (HUB_INTERNAL_URL).
+        aliases: ["${GATEWAY_HOST}"]
+
+  hub:
+    image: ghcr.io/jxdn/gpucloud-hub:${HUB_VERSION:?set HUB_VERSION in .env}
+    restart: unless-stopped
+    env_file: .env.hub
+    environment:
+      HUB_PUBLIC_URL: https://${GATEWAY_HOST}
+      HUB_AGENT_URL: ${HUB_AGENT_URL:-https://${GATEWAY_HOST}}
+      # kubectl in the web shell sends its token only over HTTPS.
+      HUB_INTERNAL_URL: https://${GATEWAY_HOST}
+      HUB_AGENT_CA_FILE: ${HUB_AGENT_CA_FILE:-}
+      HUB_AGENT_IMAGE: ghcr.io/jxdn/gpucloud-agent:${AGENT_VERSION:?set AGENT_VERSION in .env}
+      HUB_MOCK_IMAGE: ghcr.io/jxdn/gpucloud-mockllm:${MOCKLLM_VERSION:?set MOCKLLM_VERSION in .env}
+      HUB_ENABLE_MOCK_RUNTIME: ${HUB_ENABLE_MOCK_RUNTIME:-false}
+      # The gateway is the only proxy in front of the hub: trust this network.
+      HUB_TRUSTED_PROXIES: ${HUB_TRUSTED_PROXIES:-172.30.250.0/24}
+    volumes:
+      - hub-data:/data
+      - ./ca:/etc/gpucloud:ro
+    cap_drop: [ALL]
+
+  portal:
+    image: ghcr.io/jxdn/gpucloud-portal:${PORTAL_VERSION:?set PORTAL_VERSION in .env}
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.250.0/24
+
+volumes:
+  gateway-data:
+  hub-data:
