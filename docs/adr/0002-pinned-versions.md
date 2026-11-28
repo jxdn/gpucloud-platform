@@ -42,6 +42,7 @@ Every version is pinned exactly (spec 09 §0 rule 4). Update this file whenever 
 | github.com/hashicorp/yamux | v0.1.2 (released 2024-09-06, the latest tag) | gpucloud-api `tunnel` (T07): stream multiplexing over the WebSocket |
 | k8s.io/streaming, github.com/mxk/go-flowrate | v0.37.2 (released 2026-08-09) and v0.0.0-20140419014527-cca7078d478f (2014-04-19); indirect, not chosen | gpucloud-agent (T08): pulled in by apimachinery v0.37.2 `pkg/util/proxy` (`UpgradeAwareHandler`, the kube proxy). Versions fixed by apimachinery's go.mod |
 | golang.org/x/term | v0.48.0 (released 2026-11-09) | gpucloud-cli: hidden password prompt for `hubctl login` and `hubctl user passwd` (doc 10 §0.1). Requires golang.org/x/sys v0.50.0 (2026-11-06) |
+| github.com/creack/pty | v1.1.24 (released 2024-10-31, the latest v1 tag; the stray v2.0.1 module tag from 2023 is not used) | gpucloud-hub `internal/shell` (T18): PTY for the web shell (spec 09 §3). With it the hub also imports github.com/coder/websocket v1.8.15 directly (same pin as above) |
 
 ## npm packages (gpucloud-portal)
 
