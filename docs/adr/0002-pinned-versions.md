@@ -12,9 +12,9 @@ Every version is pinned exactly (spec 09 §0 rule 4). Update this file whenever 
 | Go toolchain | go1.27.4 | `toolchain` directive in each `go.mod` (fetched automatically by older local Go) |
 | Node.js | 26.13.1 (LTS) | `gpucloud-portal/.nvmrc` |
 | golangci-lint | v2.15.0 | CI (`golangci-lint-action` `version:`); local install should match |
-| kind | v0.33.0 (released 2026-08-26) | local install; `scripts/dev-up.sh` (T24) warns on another version. Its node image is pinned below (`KIND_NODE_IMAGE`) |
+| kind | v0.33.0 (released 2026-08-26). linux/amd64 binary sha256 `aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d` (from the release's `kind-linux-amd64.sha256sum`) | local install; `scripts/dev-up.sh` (T24) warns on another version. gpucloud-platform CI `e2e` job (T25): downloaded and checked with `sha256sum -c` (`KIND_VERSION`, `KIND_SHA256_AMD64`). Its node image is pinned below (`KIND_NODE_IMAGE`) |
 | shellcheck | preinstalled on `ubuntu-24.04` runners; 0.11.0 locally | gpucloud-platform CI |
-| kubectl (hub image) | v1.37.2 (released 2026-10-28; v1.37.3, 2026-11-25, was under two weeks old). sha256 linux/amd64 `c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4`, linux/arm64 `fcc16f63186659d9722014b7e02d5fdd2d4e669cb8c0ab66365d7d3b8ba03509` (from `dl.k8s.io/.../kubectl.sha256`, checked with `sha256sum -c` at build time) | gpucloud-hub `Dockerfile` (T23): `KUBECTL_VERSION` and `KUBECTL_SHA256_*` build args; installed at `/opt/hub-shell/bin/kubectl` for the web shell. Matches the client-go minor (v0.37) |
+| kubectl (hub image) | v1.37.2 (released 2026-10-28; v1.37.3, 2026-11-25, was under two weeks old). sha256 linux/amd64 `c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4`, linux/arm64 `fcc16f63186659d9722014b7e02d5fdd2d4e669cb8c0ab66365d7d3b8ba03509` (from `dl.k8s.io/.../kubectl.sha256`, checked with `sha256sum -c` at build time) | gpucloud-hub `Dockerfile` (T23): `KUBECTL_VERSION` and `KUBECTL_SHA256_*` build args; installed at `/opt/hub-shell/bin/kubectl` for the web shell. Matches the client-go minor (v0.37). gpucloud-platform CI `e2e` job (T25): the same linux/amd64 binary and sha256 (`KUBECTL_VERSION`, `KUBECTL_SHA256_AMD64`) |
 | Docker buildx | v0.39.1 locally; preinstalled on `ubuntu-24.04` runners | `make images` in gpucloud-hub and gpucloud-agent (T23) |
 
 ## GitHub Actions
@@ -25,6 +25,7 @@ Every version is pinned exactly (spec 09 §0 rule 4). Update this file whenever 
 | actions/setup-go | v7.0.0 (v7.1.0 was under two weeks old at pin time) |
 | actions/setup-node | v7.1.0 |
 | golangci/golangci-lint-action | v9.3.0 |
+| actions/upload-artifact | v7.0.2 (released 2026-10-07): gpucloud-platform CI `e2e` job (T25), the `e2e-logs` artifact on failure |
 | docker/setup-qemu-action | v4.4.0 (released 2026-09-15), with `image: tonistiigi/binfmt:qemu-v10.2.3@sha256:...` (Container images below). gpucloud-hub and gpucloud-agent CI `images` job (T23), gpucloud-portal CI `images` job (T24) |
 | Runner image | ubuntu-24.04 |
 

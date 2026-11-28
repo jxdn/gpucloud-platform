@@ -30,7 +30,9 @@ services:
     networks:
       default:
         # The hub's web shell reaches the gateway by the public name, so the
-        # certificate matches without leaving the VM (HUB_INTERNAL_URL).
+        # certificate matches without leaving the VM (HUB_INTERNAL_URL). With
+        # a bare-IP GATEWAY_HOST the alias is unused: the hub connects to the
+        # VM's IP, port 443, like everyone else.
         aliases: ["${GATEWAY_HOST}"]
 
   hub:
@@ -40,7 +42,9 @@ services:
     environment:
       HUB_PUBLIC_URL: https://${GATEWAY_HOST}
       HUB_AGENT_URL: ${HUB_AGENT_URL:-https://${GATEWAY_HOST}}
-      # kubectl in the web shell sends its token only over HTTPS.
+      # The web shell's kubeconfig: the gateway URL as the hub container
+      # reaches it. Must be https (kubectl sends its token only over HTTPS);
+      # the hub verifies it with HUB_AGENT_CA_FILE, or the system roots.
       HUB_INTERNAL_URL: https://${GATEWAY_HOST}
       HUB_AGENT_CA_FILE: ${HUB_AGENT_CA_FILE:-}
       HUB_AGENT_IMAGE: ghcr.io/jxdn/gpucloud-agent:${AGENT_VERSION:?set AGENT_VERSION in .env}

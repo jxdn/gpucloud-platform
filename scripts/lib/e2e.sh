@@ -1,6 +1,6 @@
 # Helpers shared by e2e.sh and e2e-llamacpp.sh. Source after common.sh.
 # shellcheck shell=bash
-# shellcheck disable=SC2034 # BG_PID and CLUSTER_ID are read by the scripts that source this file
+# shellcheck disable=SC2034 # BG_PID, CLUSTER_ID and ADMIN_LOGIN are read by the scripts that source this file
 
 E2E_DIR="$DEV_DIR/e2e"
 STEP_START=$SECONDS
@@ -118,29 +118,53 @@ stop_bg() {
 	wait "$pid" 2>/dev/null || true
 }
 
-# e2e_reset: forget the logins of an earlier run (revoking their tokens) and
-# remove what it left on the hub and in the kind cluster, so e2e can run
-# again against the same dev-up.
-e2e_logout_all() {
+# e2e_logout_users: log out every e2e user except admin (revoking their
+# tokens and ending their sessions). The admin's hubctl token and session are
+# kept in .dev/e2e and reused by the next run, so repeated runs stay under the
+# hub's login rate limit (5 attempts per user and IP per minute, doc 10 §8);
+# dev-down removes them with the hub.
+e2e_logout_users() {
 	local f u
 	shopt -s nullglob
 	for f in "$E2E_DIR"/*.cookies; do
+		[[ "$(basename "$f")" == admin.cookies ]] && continue
 		hcurl -o /dev/null -b "$f" -H "Origin: $HUB_PUBLIC_URL" -X POST "$HUB_PUBLIC_URL/api/v1/auth/logout" >/dev/null 2>&1 || true
 		rm -f "$f"
 	done
 	for f in "$E2E_DIR"/*.json; do
 		u=$(basename "$f" .json)
+		[[ "$u" == admin ]] && continue
 		as "$u" logout >/dev/null 2>&1 || true
 		rm -f "$f"
 	done
-	rm -f "$E2E_DIR"/*.auth
+	rm -f "$E2E_DIR"/*.auth "$E2E_DIR"/*.password "$E2E_DIR"/*.temp
 	shopt -u nullglob
 }
 
+# e2e_admin_login: hubctl as admin (step 1a). Reuses the token of an earlier
+# run while it still works; otherwise logs in with the bootstrap password
+# (no forced password change, doc 10 §4.2), for one day.
 e2e_admin_login() {
-	as admin login --hub "$HUB_PUBLIC_URL" --ca-file "$CA_FILE" --username admin --password-stdin \
+	if [[ -s "$E2E_DIR/admin.json" ]] && [[ "$(as admin -o json whoami 2>/dev/null | jq -r .role)" == admin ]]; then
+		ADMIN_LOGIN=reused
+		return 0
+	fi
+	rm -f "$E2E_DIR/admin.json"
+	as admin login --hub "$HUB_PUBLIC_URL" --ca-file "$CA_FILE" --username admin --password-stdin --expires 24h \
 		<"$ADMIN_PASSWORD_FILE" >/dev/null || fail "hubctl login as admin failed"
 	[[ "$(as admin -o json whoami | jq -r .role)" == admin ]] || fail "whoami is not admin"
+	ADMIN_LOGIN=new
+}
+
+# e2e_admin_session: the admin's browser session (cookie) for the web shell
+# and cookie checks, reused while it is still valid.
+e2e_admin_session() {
+	if [[ -s "$E2E_DIR/admin.cookies" ]] &&
+		[[ "$(hcurl -o /dev/null -w '%{http_code}' -b "$E2E_DIR/admin.cookies" "$HUB_PUBLIC_URL/api/v1/auth/me")" == 200 ]]; then
+		return 0
+	fi
+	rm -f "$E2E_DIR/admin.cookies"
+	cookie_login admin "$ADMIN_PASSWORD_FILE"
 }
 
 e2e_reset_cluster() {
@@ -217,6 +241,6 @@ e2e_on_exit() {
 		[[ -n "$FAILED_STEP" ]] && err "FAILED at: $FAILED_STEP"
 		e2e_diagnostics
 	fi
-	e2e_logout_all
+	e2e_logout_users
 	exit "$rc"
 }

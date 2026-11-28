@@ -12,7 +12,8 @@
 # default while any version in versions.env is "dev"). BUILD_REF=<git ref>
 # (e.g. HEAD) builds them from that commit of each repo instead of the working
 # tree, so uncommitted work in progress is left out. SKIP_BUILD=1 reuses the
-# images already in the local Docker daemon.
+# images already in the local Docker daemon. DEV_AGENT_URL and
+# DEV_GATEWAY_NAMES: see scripts/lib/common.sh and the README troubleshooting.
 set -euo pipefail
 umask 077
 
@@ -120,7 +121,7 @@ docker volume create "$GATEWAY_VOLUME" >/dev/null
 docker create --name "$GATEWAY_CONTAINER" --network "$DOCKER_NETWORK" \
 	-p "127.0.0.1:$GATEWAY_PORT:$GATEWAY_PORT" \
 	-v "$GATEWAY_VOLUME:/data" \
-	-e GATEWAY_TLS=internal -e GATEWAY_HOST=localhost -e "GATEWAY_EXTRA_NAMES=gateway 127.0.0.1" \
+	-e GATEWAY_TLS=internal -e GATEWAY_HOST=localhost -e "GATEWAY_EXTRA_NAMES=gateway 127.0.0.1${DEV_GATEWAY_NAMES:+ $DEV_GATEWAY_NAMES}" \
 	-e "GATEWAY_HTTPS_PORT=$GATEWAY_PORT" -e GATEWAY_HTTP_PORT=8080 \
 	-e HUB_UPSTREAM=hub:8080 -e PORTAL_UPSTREAM=portal:80 \
 	--cap-drop ALL --cap-add NET_BIND_SERVICE \
@@ -173,7 +174,7 @@ docker create --name "$HUB_CONTAINER" --network "$DOCKER_NETWORK" \
 	--env-file "$hub_env" \
 	-e "HUB_PUBLIC_URL=$HUB_PUBLIC_URL" \
 	-e "HUB_AGENT_URL=$HUB_AGENT_URL" \
-	-e "HUB_INTERNAL_URL=$HUB_AGENT_URL" \
+	-e "HUB_INTERNAL_URL=$HUB_INTERNAL_URL" \
 	-e HUB_AGENT_CA_FILE=/etc/gpucloud/ca.pem \
 	-e "HUB_AGENT_IMAGE=$AGENT_IMAGE" \
 	-e "HUB_MOCK_IMAGE=$MOCKLLM_IMAGE" \

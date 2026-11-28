@@ -5,9 +5,11 @@
 # Everything goes through the gateway on https://localhost:8443 and trusts only
 # the dev CA (.dev/ca.pem); nothing disables certificate checks. Logins are
 # kept in .dev/e2e (never ~/.config/hubctl) and logged out at the end.
-# Re-runnable: leftovers of an earlier run are removed first. Note the hub's
-# login rate limit (5 per user per minute): wait a minute between runs
-# against the same hub.
+# Re-runnable: leftovers of an earlier run are removed first. The admin's
+# token and session are reused between runs and the viewer and operator get
+# new names each run, so back-to-back runs stay under the hub's login rate
+# limit (5 attempts per user per minute). Per run: admin 0 (2 on the first
+# run), viewer 4, operator 4 login attempts.
 set -euo pipefail
 umask 077
 
@@ -38,29 +40,17 @@ ok_step
 
 # --- 1a. Admin login (password from HUB_BOOTSTRAP_ADMIN_PASSWORD) ------------
 step "1a. hubctl login as admin (no forced password change)"
-e2e_logout_all
+e2e_logout_users
 e2e_admin_login
+log "  admin token: $ADMIN_LOGIN"
 ok_step
 
 step "1a. cleanup of an earlier run"
-for u in viewer1 operator1; do
-	if as admin -o json user list | jq -e --arg u "$u" 'any(.[]; .username == $u)' >/dev/null; then
-		as admin user delete "$u" >/dev/null
-		log "  deleted user $u"
-	fi
+for u in $(as admin -o json user list | jq -r '.[].username | select(test("^e2e-(viewer|operator)-"))'); do
+	as admin user delete "$u" >/dev/null
+	log "  deleted user $u"
 done
 e2e_reset_cluster
-ok_step
-
-step "AUTH-11: a second hubctl login gets a new token name (name clash)"
-first=$(jq -r .tokenName "$E2E_DIR/admin.json")
-as admin2 login --hub "$HUB_PUBLIC_URL" --ca-file "$CA_FILE" --username admin --password-stdin \
-	<"$ADMIN_PASSWORD_FILE" >/dev/null || fail "second login failed"
-second=$(jq -r .tokenName "$E2E_DIR/admin2.json")
-[[ "$first" == hubctl@* && "$second" == "$first"-* ]] || fail "token names: first $first, second $second"
-as admin2 logout >/dev/null
-rm -f "$E2E_DIR/admin2.json"
-log "  first login: $first, second login: $second (then logged out)"
 ok_step
 
 # --- 2-4. Connect the kind cluster -------------------------------------------
@@ -142,7 +132,7 @@ ok_step
 
 # --- 11. Web shell and /k8s auth -----------------------------------------------
 step "11. web shell as admin: kubectl get ns shows hub-workloads"
-cookie_login admin "$ADMIN_PASSWORD_FILE" || fail "admin cookie login failed"
+e2e_admin_session || fail "admin cookie login failed"
 python3 -I "$PLATFORM_DIR/scripts/lib/wsprobe.py" --url "wss://localhost:$GATEWAY_PORT/api/v1/clusters/$CLUSTER_ID/shell" \
 	--origin "$HUB_PUBLIC_URL" --cafile "$CA_FILE" --cookie-jar "$E2E_DIR/admin.cookies" \
 	--send 'kubectl get ns' --expect hub-workloads --timeout 20 || fail "web shell smoke test failed"
@@ -176,16 +166,26 @@ code=$(hcurl -o /dev/null -w '%{http_code}' -b "$E2E_DIR/admin.cookies" "$URL/mo
 ok_step
 
 # --- AUTH-11: viewer and operator ----------------------------------------------
-# create_user <name> <role>: admin creates the user with a temporary password,
-# the user changes it (hubctl user passwd) and logs in with hubctl.
+# Fresh names each run: the login rate limit is per username, and a deleted
+# user's attempts still count for a minute.
+run_id=$(openssl rand -hex 3)
+VIEWER=e2e-viewer-$run_id
+OPERATOR=e2e-operator-$run_id
+
+# create_user <name> <role> [check-temp]: admin creates the user with a
+# temporary password, the user changes it (hubctl user passwd) and logs in
+# with hubctl. With check-temp, first prove that hubctl login refuses the
+# temporary password (one more login attempt).
 create_user() {
 	local u=$1 role=$2
 	random_secret >"$E2E_DIR/$u.temp"
 	random_secret >"$E2E_DIR/$u.password"
 	as admin user create "$u" --role "$role" --password-stdin <"$E2E_DIR/$u.temp" >/dev/null ||
 		fail "create $u failed"
-	expect_fail 'change your password|password_change_required|must change' \
-		as "$u" login --hub "$HUB_PUBLIC_URL" --ca-file "$CA_FILE" --username "$u" --password-stdin <"$E2E_DIR/$u.temp"
+	if [[ "${3:-}" == check-temp ]]; then
+		expect_fail 'change your password|password_change_required|must change' \
+			as "$u" login --hub "$HUB_PUBLIC_URL" --ca-file "$CA_FILE" --username "$u" --password-stdin <"$E2E_DIR/$u.temp"
+	fi
 	cat "$E2E_DIR/$u.temp" "$E2E_DIR/$u.password" |
 		as "$u" user passwd --hub "$HUB_PUBLIC_URL" --ca-file "$CA_FILE" --username "$u" --password-stdin >/dev/null ||
 		fail "$u could not change the temporary password"
@@ -195,43 +195,55 @@ create_user() {
 	rm -f "$E2E_DIR/$u.temp"
 }
 
-step "AUTH-11: admin creates viewer1 and operator1; they change their temporary passwords"
-create_user viewer1 viewer
-create_user operator1 operator
+step "AUTH-11: admin creates a viewer and an operator; they change their temporary passwords"
+create_user "$VIEWER" viewer check-temp
+create_user "$OPERATOR" operator
+log "  $VIEWER, $OPERATOR"
+ok_step
+
+step "AUTH-11: a second hubctl login gets a new token name (name clash)"
+first=$(jq -r .tokenName "$E2E_DIR/$OPERATOR.json")
+as "$OPERATOR-2" login --hub "$HUB_PUBLIC_URL" --ca-file "$CA_FILE" --username "$OPERATOR" --password-stdin \
+	<"$E2E_DIR/$OPERATOR.password" >/dev/null || fail "second login failed"
+second=$(jq -r .tokenName "$E2E_DIR/$OPERATOR-2.json")
+[[ "$first" == hubctl@* && "$second" == "$first"-* ]] || fail "token names: first $first, second $second"
+as "$OPERATOR-2" logout >/dev/null
+rm -f "$E2E_DIR/$OPERATOR-2.json"
+log "  first login: $first, second login: $second (then logged out)"
 ok_step
 
 step "AUTH-11: viewer cannot deploy (hub 403)"
-expect_fail 'HTTP 403' as viewer1 inference deploy nope --cluster "$CLUSTER_NAME" --runtime mock --model test
+expect_fail 'HTTP 403' as "$VIEWER" inference deploy nope --cluster "$CLUSTER_NAME" --runtime mock --model test
 ok_step
 
 step "AUTH-11: viewer kubectl get pods works in hub-workloads; create is Forbidden by Kubernetes"
-out=$(as viewer1 kubectl "$CLUSTER_NAME" -- get pods) || fail "viewer get pods failed: $out"
+out=$(as "$VIEWER" kubectl "$CLUSTER_NAME" -- get pods) || fail "viewer get pods failed: $out"
 grep -q 'inf-echo' <<<"$out" || fail "viewer does not see inf-echo: $out"
-expect_fail '[Ff]orbidden.*User "hub:local:viewer1' \
-	as viewer1 kubectl "$CLUSTER_NAME" -- create deployment viewer-test --image="$MOCKLLM_IMAGE"
+expect_fail "[Ff]orbidden.*User \"hub:local:$VIEWER\"" \
+	as "$VIEWER" kubectl "$CLUSTER_NAME" -- create deployment viewer-test --image="$MOCKLLM_IMAGE"
 ok_step
 
 step "AUTH-11: viewer can call /ep with a token"
-code=$(hcurl -o /dev/null -w '%{http_code}' -H @"$(auth_header viewer1)" "$URL/models")
+code=$(hcurl -o /dev/null -w '%{http_code}' -H @"$(auth_header "$VIEWER")" "$URL/models")
 [[ "$code" == 200 ]] || fail "got $code"
 ok_step
 
 step "AUTH-11: web shell upgrade as a viewer is refused"
-cookie_login viewer1 "$E2E_DIR/viewer1.password" || fail "viewer1 cookie login failed"
-code=$(ws_probe "$E2E_DIR/viewer1.cookies" "$HUB_PUBLIC_URL")
+cookie_login "$VIEWER" "$E2E_DIR/$VIEWER.password" || fail "viewer cookie login failed"
+code=$(ws_probe "$E2E_DIR/$VIEWER.cookies" "$HUB_PUBLIC_URL")
 [[ "$code" == 403 ]] || fail "got $code"
 ok_step
 
 step "AUTH-11: operator can deploy and delete (echo-op)"
-as operator1 inference deploy echo-op --cluster "$CLUSTER_NAME" --runtime mock --model test --wait --timeout 3m >/dev/null ||
+as "$OPERATOR" inference deploy echo-op --cluster "$CLUSTER_NAME" --runtime mock --model test --wait --timeout 3m >/dev/null ||
 	fail "operator deploy failed"
-as operator1 kubectl "$CLUSTER_NAME" -- get deploy inf-echo-op >/dev/null || fail "operator cannot see inf-echo-op"
-as operator1 inference delete "$CLUSTER_NAME/echo-op" >/dev/null || fail "operator delete failed"
+as "$OPERATOR" kubectl "$CLUSTER_NAME" -- get deploy inf-echo-op >/dev/null || fail "operator cannot see inf-echo-op"
+as "$OPERATOR" inference delete "$CLUSTER_NAME/echo-op" >/dev/null || fail "operator delete failed"
 ok_step
 
 step "AUTH-11: operator is Forbidden on hub-system secrets and on get pods -A"
-expect_fail '[Ff]orbidden.*User "hub:local:operator1' as operator1 kubectl "$CLUSTER_NAME" -- -n hub-system get secret hub-agent
-expect_fail '[Ff]orbidden.*User "hub:local:operator1' as operator1 kubectl "$CLUSTER_NAME" -- get pods -A
+expect_fail "[Ff]orbidden.*User \"hub:local:$OPERATOR\"" as "$OPERATOR" kubectl "$CLUSTER_NAME" -- -n hub-system get secret hub-agent
+expect_fail "[Ff]orbidden.*User \"hub:local:$OPERATOR\"" as "$OPERATOR" kubectl "$CLUSTER_NAME" -- get pods -A
 ok_step
 
 # --- 12. Agent restart -------------------------------------------------------

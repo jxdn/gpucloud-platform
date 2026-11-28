@@ -19,7 +19,13 @@ KUBE_CONTEXT=kind-edge-1
 DOCKER_NETWORK=kind
 GATEWAY_PORT=8443
 HUB_PUBLIC_URL="https://localhost:$GATEWAY_PORT"
-HUB_AGENT_URL="https://gateway:$GATEWAY_PORT"
+# What the agent dials. DEV_AGENT_URL overrides it, e.g. a tunnel's public
+# https URL for a real cluster, or https://<gateway IP>:8443 when pods can't
+# resolve "gateway" (add the IP to DEV_GATEWAY_NAMES too).
+HUB_AGENT_URL="${DEV_AGENT_URL:-https://gateway:$GATEWAY_PORT}"
+# Where the hub's web shell reaches the hub's kube proxy: the gateway over
+# HTTPS, by its name on the Docker network.
+HUB_INTERNAL_URL="https://gateway:$GATEWAY_PORT"
 # Where Caddy's internal CA keeps its root certificate (volume gateway-data).
 GATEWAY_ROOT_CA=/data/caddy/pki/authorities/local/root.crt
 

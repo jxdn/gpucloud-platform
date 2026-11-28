@@ -20,7 +20,7 @@ log "e2e-llamacpp against $HUB_PUBLIC_URL (deploy timeout $TIMEOUT)"
 
 step "hub ready, admin login"
 wait_until 60 "hub /readyz" hcurl -f "$HUB_PUBLIC_URL/readyz" || fail "hub not ready"
-e2e_logout_all
+e2e_logout_users
 e2e_admin_login
 ok_step
 
