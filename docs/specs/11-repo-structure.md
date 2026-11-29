@@ -98,7 +98,14 @@ Local dev can't use sslip.io: `127-0-0-1.sslip.io` would point the agent pod at 
 - `internal`: Caddy's local CA issues the certificate for `GATEWAY_HOST` (and any `GATEWAY_EXTRA_NAMES`). The root CA is exported to `./ca/ca.pem` and mounted into the hub.
 - `files`: `tls /certs/cert.pem /certs/key.pem` (certificate from your organisation).
 
-In all modes: listen on 443 (8443 locally), redirect HTTP to HTTPS, minimum TLS 1.2, and the routing from §2.2.
+In all modes: listen on `GATEWAY_HTTPS_PORT` (443; 8443 locally), minimum TLS 1.2, and the routing from §2.2. Plain HTTP
+on port 80 only redirects to HTTPS. Compose publishes it only for `acme` (Let's Encrypt needs it) or when asked
+(`deploy/compose/compose.http.yaml`, `install.sh --http-port`), so the hub doesn't clash with something else on port 80.
+
+**Single-VM install:** `deploy/install.sh` (guide: `docs/install.md`) writes `deploy/compose/.env` (host name, TLS mode,
+ports, versions from `versions.env`), then runs `up.sh` and waits for `/readyz`. It proposes `<a-b-c-d>.sslip.io` for
+the VM's IP, defaults to `internal`, never regenerates the admin password and is safe to re-run.
+`--local-images` builds the images from the sibling checkouts (tag `local`) until releases are on GHCR.
 
 #### Hub changes
 - **Refuse to start** if `HUB_PUBLIC_URL`, `HUB_AGENT_URL` or `HUB_INTERNAL_URL` is not `https://`, unless `HUB_ALLOW_INSECURE_HTTP=true`. Only Go tests set it; compose and dev never do.
@@ -109,7 +116,7 @@ In all modes: listen on 443 (8443 locally), redirect HTTP to HTTPS, minimum TLS 
 - **Install command changes** (`CreateClusterResponse.installCommand`, doc 09 §5). `kubectl apply -f <url>` can't take a custom CA, so the command becomes a pipe:
   - Public CA: `curl -fsSL '<InstallURL>' | kubectl apply -f -`
   - Private CA: `curl -fsSL --cacert gpucloud-ca.pem '<InstallURL>' | kubectl apply -f -`. The dialog tells the user to download the CA first and check the fingerprint. Add `caRequired: bool` to `CreateClusterResponse`.
-- The web shell's kubeconfig points kubectl at `HUB_INTERNAL_URL` (default: `HUB_PUBLIC_URL`), which **must be `https://`**: kubectl refuses to send a bearer token to a plain `http://` server, so a loopback `http://127.0.0.1:<port>` URL makes every shell command fail with 401. When `HUB_AGENT_CA_FILE` is set, its contents go into the kubeconfig as `certificate-authority-data`; verification is never skipped. The hub must be able to reach this URL from inside its own container, and the gateway's certificate must cover its host. With compose and `dev-up.sh` the public URL is `https://localhost:8443`, which inside the hub container is the hub itself, so they set `HUB_INTERNAL_URL=https://gateway:8443` (the leaf certificate already covers `gateway`).
+- The web shell's kubeconfig points kubectl at `HUB_INTERNAL_URL` (default: `HUB_PUBLIC_URL`), which **must be `https://`**: kubectl refuses to send a bearer token to a plain `http://` server, so a loopback `http://127.0.0.1:<port>` URL makes every shell command fail with 401. When `HUB_AGENT_CA_FILE` is set, its contents go into the kubeconfig as `certificate-authority-data`; verification is never skipped. The hub must be able to reach this URL from inside its own container, and the gateway's certificate must cover its host. With `dev-up.sh` the public URL is `https://localhost:8443`, which inside the hub container is the hub itself, so it sets `HUB_INTERNAL_URL=https://gateway:8443` (the leaf certificate already covers `gateway`). Compose keeps the default, the public URL: the gateway joins the compose network under the alias `GATEWAY_HOST` and listens on the same port inside and outside, so the public URL reaches it from the hub container with a certificate that matches (a Let's Encrypt certificate can't cover `gateway`). With a bare-IP host the hub goes to the VM's own IP.
 
 #### Agent changes
 - New optional env `HUB_CA_PEM` (from the install Secret). If set, append it to the system cert pool and use that pool for the WebSocket dial and the HTTP client (`tunnel.Dial` gets a `RootCAs` option). Minimum TLS 1.2. **Never** skip verification.
@@ -188,18 +195,21 @@ gpucloud-platform/
 ├── Makefile                  # workspace, dev-up, dev-down, demo, release
 ├── versions.env              # HUB_VERSION=, AGENT_VERSION=, MOCKLLM_VERSION=, PORTAL_VERSION=, CLI_VERSION=
 ├── deploy/
+│   ├── install.sh            # one-command single-VM install (docs/install.md)
 │   ├── compose/compose.yaml  # gateway + hub + portal for a single VM
-│   ├── compose/.env.example  # HUB_PUBLIC_URL, HUB_BOOTSTRAP_ADMIN_PASSWORD, domain
-│   └── gateway/Caddyfile     # routing in §2.2
+│   ├── compose/compose.http.yaml  # port 80 (acme, or when asked)
+│   ├── compose/.env.example  # GATEWAY_HOST, GATEWAY_TLS, versions (install.sh writes .env)
+│   ├── compose/up.sh         # admin password once, CA export, docker compose up
+│   └── gateway/Caddyfile     # routing in §2.2; also used by dev-up (tls internal, §2.5)
 ├── dev/
-│   ├── kind/edge-1.yaml
-│   └── Caddyfile.dev         # gateway config for localhost (tls internal, §2.5)
+│   └── kind/edge-1.yaml
 ├── scripts/
 │   ├── workspace.sh          # clone missing sibling repos, write ../go.work
 │   ├── dev-up.sh, dev-down.sh
 │   ├── e2e.sh                # doc 09 §11.4 + doc 10 AUTH-11
 │   └── e2e-llamacpp.sh
 ├── docs/
+│   ├── install.md            # install guide
 │   ├── specs/09-mvp1-build-spec.md, 10-mvp1-auth-spec.md, 11-repo-structure.md
 │   └── adr/0001-mvp1-decisions.md, 0002-pinned-versions.md, ...
 └── .github/workflows/e2e.yaml

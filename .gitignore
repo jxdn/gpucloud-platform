@@ -25,3 +25,4 @@ go.work.sum
 # single-VM deployment: generated CA and certificates
 /deploy/compose/ca/
 /deploy/compose/certs/
+/deploy/compose/build-logs/

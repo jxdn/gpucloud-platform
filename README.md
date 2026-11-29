@@ -9,7 +9,25 @@ Runs NUS-IT GPU Cloud end to end: deployment, dev environment, e2e tests, versio
 > **Status: pre-alpha.** Under construction, not for production use.
 
 Part of **NUS-IT GPU Cloud**: a self-hosted control plane that connects Kubernetes clusters, deploys and exposes LLM inference endpoints (OpenAI-compatible), and gives you kubectl from a web portal or CLI.
-This repo is where it all comes together: start with the [quickstart](#quickstart).
+This repo is where it all comes together: **install it** on a server with one command
+([install guide](docs/install.md)), or try it on a laptop with the [quickstart](#quickstart).
+
+## Install
+
+On a Linux VM (or a Mac) with Docker and Compose v2:
+
+```bash
+mkdir -p ~/gpucloud && cd ~/gpucloud
+git clone https://github.com/jxdn/gpucloud-platform.git
+make -C gpucloud-platform workspace                  # the source, for --local-images
+gpucloud-platform/deploy/install.sh --local-images   # asks for the host name, then starts everything
+```
+
+It proposes `<this-ip>.sslip.io` as the hub's name, uses its own CA (or Let's Encrypt with `--tls acme`, or your
+certificate), starts gateway, hub and portal with Docker Compose (plus token metering with the LiteLLM add-on, ADR 0004), and prints the URL, where the admin password is and
+the CA fingerprint. Safe to re-run. `--local-images` builds the images from source until releases are published.
+[docs/install.md](docs/install.md) covers trusting the CA, hubctl, connecting clusters, a first model, upgrades,
+backups and uninstalling.
 
 ## What it does
 
@@ -108,18 +126,16 @@ network only. The agent trusts the dev CA through `HUB_CA_PEM` in its install Se
 
 The cluster needs outbound HTTPS to the hub's agent URL (`HUB_AGENT_URL`); nothing has to reach the cluster.
 
-**Recommended: run the hub on a VM** that the cluster can reach on TCP 443, with
-[`deploy/compose`](deploy/compose/compose.yaml): copy `.env.example` to `.env`, set `GATEWAY_HOST` and `GATEWAY_TLS`,
-then `./up.sh`. `GATEWAY_TLS` is `acme` (Let's Encrypt; ports 80 and 443 public), `internal` (private network; the
-CA is exported to `deploy/compose/ca/ca.pem`) or `files` (your organisation's certificate). On a private network
-`GATEWAY_HOST` can be `<a-b-c-d>.sslip.io` or the VM's bare IP (spec 11 §2.5). Then, in the portal, **Add cluster**
-and run the install command it shows against your cluster:
+**Recommended: install the hub on a VM** that the cluster can reach, with `deploy/install.sh`
+([install guide](docs/install.md)). Then, in the portal, **Add cluster** (or `hubctl cluster add <name>`) and run the
+install command it shows against your cluster:
 
 ```bash
 curl -fsSL --cacert gpucloud-ca.pem '<install URL>' | kubectl apply -f -
 ```
 
-(With a private CA, download it first with the portal's **Download CA** button and compare the SHA-256 fingerprint.)
+(With a private CA, download it first with the portal's **Download CA** button and compare the SHA-256 fingerprint.
+Details, including a kind cluster on the hub machine: [install guide §6](docs/install.md#6-connect-a-cluster).)
 
 **From a laptop running `make dev-up`**: a real cluster can't reach `localhost` or the Docker network, so expose the
 gateway through a tunnel service (for example cloudflared or ngrok) that gives you a public `https://` URL and
@@ -139,7 +155,7 @@ Operator on the cluster first. Without it, vLLM endpoints stay `Failed: Unschedu
 ## Security notes
 
 - On first start the hub creates a local `admin` user. Its password is `HUB_BOOTSTRAP_ADMIN_PASSWORD` (`make dev-up`
-  and `deploy/compose/up.sh` generate one and keep it in a mode-0600 file), or a generated one printed once in the hub
+  and `deploy/install.sh` generate one and keep it in a mode-0600 file), or a generated one printed once in the hub
   log, which must be changed at first login.
 - **HTTPS everywhere, including local dev.** The gateway terminates TLS: Let's Encrypt, a certificate from your
   organisation, or its own internal CA (spec 11 §2.5). The hub refuses to start with `http://` URLs. With a private
@@ -174,6 +190,7 @@ Milestones from [spec 09 §12](docs/specs/09-mvp1-build-spec.md): **A** foundati
 
 ## Docs
 
+- [Install guide](docs/install.md): `deploy/install.sh`, CA trust, clusters, upgrades, backups
 - [Specs](docs/specs/): 09 build spec, 10 auth, 11 repo structure
 - [Decision records](docs/adr/)
 - [Version pins](versions.env) and [ADR 0002](docs/adr/0002-pinned-versions.md)
