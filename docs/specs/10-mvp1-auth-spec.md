@@ -39,7 +39,7 @@
 | **User** | Row in `users`, created on first login (LDAP) or by an admin (local). Holds the role and the disabled flag |
 | **Session** | Browser login. Random ID in a cookie, stored hashed server-side, with idle and absolute expiry |
 | **API token** | Long random secret for non-browser clients. Belongs to a user and acts with that user's current role. Stored hashed |
-| **Role** | `admin`, `operator` or `viewer`. Global in MVP-1 |
+| **Role** | `admin`, `operator`, `user` or `viewer`. Global |
 
 ---
 
@@ -47,16 +47,20 @@
 
 Enforce in **one place**: `authz.Can(user, action) bool`, called by a chi middleware per route (`requireRole(...)` or `requireAction(...)`). Handlers never check roles themselves.
 
-| Action | viewer | operator | admin |
-|---|:-:|:-:|:-:|
-| View clusters, inference endpoints, events, runtimes | ✔ | ✔ | ✔ |
-| Call inference endpoints (`/ep/*`) | ✔ | ✔ | ✔ |
-| kubectl via `hubctl` / kubeconfig | ✔ (K8s `view`) | ✔ (K8s `edit`) | ✔ (K8s `cluster-admin`) |
-| Deploy / delete inference endpoints | | ✔ | ✔ |
-| Add / delete clusters, get install manifest | | | ✔ |
-| Web terminal | | | ✔ |
-| Manage users, reset passwords, view auth settings and provider status | | | ✔ |
-| Manage own API tokens, change own password (local users) | ✔ | ✔ | ✔ |
+| Action | viewer | user | operator | admin |
+|---|:-:|:-:|:-:|:-:|
+| View clusters, inference endpoints, events, runtimes | ✔ | | ✔ | ✔ |
+| Call inference endpoints (`/ep/*`) | ✔ | ✔ | ✔ | ✔ |
+| kubectl via `hubctl` / kubeconfig | ✔ (K8s `view`) | | ✔ (K8s `edit`) | ✔ (K8s `cluster-admin`) |
+| GPU pods: see offers | ✔ | ✔ | ✔ | ✔ |
+| GPU pods: create and manage own pods (spec 13) | | ✔ | ✔ | ✔ |
+| Deploy / delete inference endpoints | | | ✔ | ✔ |
+| Add / delete clusters, get install manifest | | | | ✔ |
+| Web terminal | | | | ✔ |
+| Manage users, reset passwords, view auth settings and provider status | | | | ✔ |
+| Manage own API tokens, change own password (local users), own usage | ✔ | ✔ | ✔ | ✔ |
+
+**`user`** (added 2026-11-29, spec 13 §1.1) is the end user: they run the apps the platform provides (GPU pod templates) and call models, but see no infrastructure. They get no kubectl (the hub answers 403 on `/k8s/*`) and see only their own pods' events. Roles are not a strict ladder: `user` can create pods, but sees less than `viewer`.
 
 Kubernetes role mapping (bindings created by the agent install manifest, §9.3):
 
