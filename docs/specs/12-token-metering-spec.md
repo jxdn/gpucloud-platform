@@ -68,11 +68,12 @@ client ──https──> gateway ──> hub /ep/{id}/v1/...      (hub token or
 |---|---|
 | `HUB_LITELLM_URL` | e.g. `http://litellm:4000`. Empty = add-on off |
 | `HUB_LITELLM_MASTER_KEY` | LiteLLM's `LITELLM_MASTER_KEY`, used for the admin API only |
-| `HUB_LITELLM_KEY_SECRET` | 32+ random bytes. Derives the virtual keys (§3.3) |
+| `HUB_LITELLM_KEY_SECRET` | 32+ random characters. Derives the virtual keys (§3.3). Changing it orphans the old keys; the hub creates new ones on LiteLLM's 401 |
 | `HUB_UPSTREAM_ADDR` | default `:8081`. The internal listener, on only when the add-on is on |
-| `HUB_UPSTREAM_KEY` | random. LiteLLM sends it as the model's `api_key` |
+| `HUB_UPSTREAM_KEY` | random, 32+ characters. LiteLLM sends it as the model's `api_key` |
+| `HUB_UPSTREAM_URL` | default `http://hub:8081`. How LiteLLM reaches the internal listener: each model's `api_base` |
 
-`install.sh` and dev-up generate the secrets into `.env.hub` and `.env.litellm` (mode 0600). They are never logged.
+With `HUB_LITELLM_URL` empty the other five are ignored, even if invalid, so `.env.hub` may keep them while the add-on is off. `install.sh` and dev-up generate the secrets into `.env.hub` and `.env.litellm` (mode 0600). They are never logged.
 
 ### 3.2 Models
 
