@@ -1,23 +1,26 @@
 # 13. GPU Pods: plan and build spec (core feature)
 
-Status: **approved 2026-11-29.** The user said "please go with the pod", added a new platform role **user** (§1.1), and limited pods to **four GPU models: A40, H100, H200, B200** (§1.2). Decisions are in §9. The user asked for a "pod" service like the Create page of public GPU marketplaces: pick a GPU offer with filters (disk size, CUDA version, GPU model), pick a template or image, and get a GPU container you can open in a terminal or Jupyter. It builds on spec 09 (hub, agent, desired state, kube proxy, web terminal) and doc 10 (auth). Owner: the "GPU Pods" sidebar chat.
+Status: **approved 2026-11-29.** Pods are limited to **four GPU models: A40, H100, H200, B200** (§1.2), and a new platform role **user** (§1.1) is added. Decisions are in §9.
+
+Goal: a "pod" service like the Create page of public GPU marketplaces. Pick a GPU offer with filters (disk size, CUDA version, GPU model), pick a template or image, and get a GPU container you can open in a terminal or Jupyter. It builds on spec 09 (hub, agent, desired state, kube proxy, web terminal) and doc 10 (auth, impersonation).
 
 ## 1. What a user gets
 
-1. **Offers page:** GPU capacity across all connected clusters, as filterable cards:
-   - GPU model, VRAM, free / total GPUs, CUDA driver version, cluster, free disk.
-   - Filters: GPU model, count, min VRAM, min CUDA version, min disk, cluster.
-   - The URL keeps the filters, like `?diskMin=32&cudaMin=12.4`.
+1. **Offers page:** GPU capacity across all connected clusters, as filterable cards.
+   - Card: GPU model (A40, H100, H200, B200) and variant (e.g. `80GB HBM3`), VRAM, free / total GPUs, **up to N GPUs per pod**, CUDA (max the driver supports), driver version, CPU and RAM per GPU, cluster, max disk, a "disk is node-local" note, a "shared GPU" badge.
+   - Filters: GPU model, GPU count, min VRAM, min CUDA, min disk, cluster. Sort by free GPUs, VRAM or CUDA.
+   - The URL keeps the filters, e.g. `?model=H100&gpus=2&vramMin=40960&cudaMin=12.4&diskMin=32&cluster=c-…`.
 2. **Create pod:**
-   - choose an offer, then a template (or a custom image if allowed);
-   - GPU count, disk size (GiB), environment variables, ports to expose, an optional start command;
+   - Choose an offer, then a template (or a custom image: operators and admins only, when the admin switch is on). Templates below the offer's CUDA or VRAM are disabled, with the reason shown.
+   - Fields: name, GPU count, disk size (GiB), environment variables, ports to expose, an optional command and args. The template supplies the defaults.
+   - The portal shows the equivalent `hubctl pod create …` line.
    - **Create**.
-3. **My pods:** a list with status (Pending, Pulling, Running, Stopped, Failed), GPU, cluster, age and GPU-hours used.
+3. **My pods:** a list with phase (Pending, Pulling, Running, Stopping, Stopped, Failed, Deleting), message, GPU, cluster, node, age and GPU-hours used.
 4. **Pod detail:**
-   - actions: **Open terminal** (browser, exec into the pod), **Logs**, **Events**, **Stop / Start / Destroy**;
-   - connection info for the CLI.
-5. **CLI:** `hubctl pod offers | create | list | get | exec | logs | port-forward | stop | start | delete`.
-6. **Later phases:** a Jupyter or app link straight in the browser, SSH (VS Code Remote), quotas and GPU-hour reports.
+   - Actions: **Open terminal** (browser exec into the pod), **Logs** (follow), **Events**, **Stop / Start / Restart / Destroy**. Destroy asks the user to type the pod name.
+   - Connection info: `hubctl pod exec|port-forward` lines. For Jupyter templates, the token, shown only to the owner (and admins).
+5. **CLI:** `hubctl pod offers | templates | create | list | get | exec | logs | port-forward | stop | start | restart | delete`.
+6. **Later phases:** browser links to Jupyter and other apps, SSH and VS Code, quotas, GPU-hour reports, idle auto-stop, a vcluster per user (§7).
 
 ### 1.1 The new `user` role (platform-wide, doc 10 §2)
 
@@ -31,140 +34,399 @@ Status: **approved 2026-11-29.** The user said "please go with the pod", added a
 | Call inference endpoints (`/ep/*`, Try it) | ✔ | ✔ | ✔ | ✔ |
 | See clusters, inference endpoints, events | ✔ | own pod events only | ✔ | ✔ |
 | Deploy / delete inference endpoints | | | ✔ | ✔ |
-| kubectl through the hub | `view` in hub-workloads | **none** (403) | `edit` in hub-workloads | `cluster-admin` |
+| kubectl through the hub (`/k8s/*`) | `view` in hub-workloads | **none** (403) | `edit` in hub-workloads | `cluster-admin` |
+| Own pods: terminal, logs, port-forward (via `/api/v1/pods/{id}/…`) | | ✔ | ✔ | ✔ (any pod, D7) |
 | Own token usage, own API tokens, own password | ✔ | ✔ | ✔ | ✔ |
 | Everyone's pods, users, clusters, web terminal | | | | ✔ |
 
 - The portal shows a `user` only what they use: Offers, My pods, Inference (call only), Usage, Tokens.
-- `api.Roles` gains `RoleUser = "user"`; `KubeGroupForRole(user)` returns no group, and the hub refuses `/k8s/*` for it with 403 before reaching the cluster.
-- The install manifest has no binding for users.
+- `api.Roles` gains `RoleUser = "user"`. `KubeGroupForRole(user)` returns `hub:users`. That group is used **only** by the hub's pod endpoints (§5.5) and is bound to nothing cluster-wide. The hub refuses `/k8s/*` for `user` with 403 before reaching the cluster.
+- The agent's identity check (doc 10 §9.2) accepts `hub:users` as a fourth group.
+- The install manifest binds no cluster-wide role to `hub:users`. Pod access comes only from the per-namespace RoleBinding (§3.1).
 - The authz matrix test covers the new role on every route.
 - Later, a vcluster per user (§7, P3) may give users their own kubectl.
 
 ### 1.2 GPU models
 
-Pods offer only **A40, H100, H200 and B200**. The hub maps the NVIDIA GPU Feature Discovery `nvidia.com/gpu.product` value to one of these canonical names:
-- by a case-insensitive prefix/contains match, e.g. `NVIDIA-H100-80GB-HBM3` → `H100`, and `NVIDIA-H200` → `H200`;
-- the GPU Pods chat confirms the exact label values;
-- nodes with any other GPU, or no label, are left out of offers;
-- the pod's nodeSelector uses the node's exact label value.
+Pods offer only **A40, H100, H200 and B200**.
 
-**Minimum CUDA driver per model:** B200 (Blackwell) needs a driver that supports CUDA ≥ 12.8; the others ≥ 12.4. A template whose minimum is higher than the node's driver hides that offer. The list is a hub constant in phase 1; making it an admin setting is phase 2.
+The GFD `nvidia.com/gpu.product` value is the NVML device name with spaces replaced by `-`. Examples:
+
+| Model | Product labels (examples) |
+|---|---|
+| A40 | `NVIDIA-A40` |
+| H100 | `NVIDIA-H100-80GB-HBM3` (SXM), `NVIDIA-H100-PCIe`, `NVIDIA-H100-NVL` |
+| H200 | `NVIDIA-H200`, `NVIDIA-H200-NVL` |
+| B200 | `NVIDIA-B200` |
+
+**Matching rule** (hub constant, unit-tested with all the examples above and below):
+1. Strip a leading `NVIDIA-` and a trailing `-SHARED`.
+2. Exclude MIG slices: any value containing `-MIG-`. MIG is out of scope in P1, so a "H100" offer never turns out to be a 1g.10gb slice.
+3. Split on `-`. The **first token** must equal `A40`, `H100`, `H200` or `B200`, ignoring case.
+
+**Not** a substring match. `NVIDIA-RTX-A4000` contains "A40" and `NVIDIA-GH200-480GB` contains "H200", and both must be excluded. The remaining tokens are the variant shown on the card (`80GB HBM3`, `PCIe`, `NVL`).
+
+- Nodes with any other GPU, or no label, are left out of offers.
+- The pod's nodeSelector uses the node's **exact** label value.
+- **Minimum CUDA (max version the node's driver supports) per model:** B200 (Blackwell) ≥ 12.8; A40, H100 and H200 ≥ 12.4. A node below its model's minimum, or below the template's minimum, isn't offered. The list is a hub constant in P1; making it an admin setting is P2.
 
 ## 2. Principle: reuse what we have
 
-This is where pods come from, in the platform we already have:
-
 | Need | Reuse |
 |---|---|
-| Put a container on a GPU node | The **desired-state pipeline** (hub renders, agent applies with server-side apply and prunes), like inference endpoints. A pod = StatefulSet (1 replica) + PVC + Service |
-| Know the GPUs | **NVIDIA GPU Feature Discovery** node labels: `nvidia.com/gpu.product`, `gpu.memory`, `cuda.driver.major/minor`, `gpu.count`, which the NVIDIA GPU Operator installs. The agent reads labels and node allocatable/allocated. A documented cluster requirement, no new code on the GPU side |
-| Terminal in the browser | The existing xterm terminal + the hub's kube proxy (`pods/exec`), limited to the pod's owner |
-| Logs, events, port-forward | The kube proxy (`pods/log`, `events`, `pods/portforward`) |
-| Auth, roles, audit | Doc 10 as is (sessions, tokens, events) |
+| Put a container on a GPU node | The **desired-state pipeline**: the hub renders, the agent applies with server-side apply and prunes, as for inference endpoints. A pod = StatefulSet (1 replica) + PVC + Service, in the owner's namespace |
+| Know the GPUs | **NVIDIA GPU Feature Discovery** node labels, installed by the GPU Operator (§4.1). The agent reads the labels plus node allocatable and the GPUs pods have taken. A documented cluster requirement; no new code on the GPU side |
+| Owner-only terminal, logs, port-forward | **Kubernetes RBAC + doc 10 impersonation**: a RoleBinding in the owner's namespace for their impersonated user, plus the hub's own check. Two independent checks |
+| Terminal in the browser | The existing xterm terminal and frame protocol (spec 09 §10). Behind it is an exec into the pod, not the hub's rbash |
+| Logs, events, port-forward | The tunnel + agent kube proxy (`pods/log`, `events`, `pods/portforward`), reached through pod-scoped hub endpoints |
+| Auth, roles, audit | Doc 10 (sessions, tokens, events) + the `user` role (§1.1) |
 
 Open-source options considered:
-- **JupyterHub / Kubeflow Notebooks:** only notebooks, a separate auth system, and one deployment per cluster. They don't fit "any image, any port, SSH".
-- **Later add-ons:** OpenCost for GPU cost, Prometheus + DCGM exporter for GPU utilisation per pod.
+- **JupyterHub / Kubeflow Notebooks:** notebooks only, a separate auth system, and one deployment per cluster. They don't fit "any image, any port, SSH".
+- **Later add-ons (ADR 0004):** OpenCost for GPU cost, Prometheus + DCGM exporter for GPU utilisation per pod, vcluster per user.
 
 ## 3. Architecture
 
 ```
-portal / hubctl ──> hub /api/v1/pods ──> store (pods table) ──> desired state rev ──> agent long-poll
-                                                                                         │ SSA + prune
-                       agent status report (pod phase, node, GPU, image pull, restarts) <┘
-browser terminal ──> hub /api/v1/pods/{id}/exec (WebSocket) ──> tunnel ──> agent kube proxy ──> pods/exec
+portal / hubctl ──> hub /api/v1/pods ──> store (pods, pod_gpu_intervals) ──> desired state rev ──> agent long-poll
+                                                                                                  │ SSA + prune (+ tombstones)
+                     agent status report (inventory, storage classes, pod status, timestamps) <───┘
+browser terminal / hubctl exec ─> hub /api/v1/pods/{id}/exec (WS)        ─┐
+hubctl logs -f                 ─> hub /api/v1/pods/{id}/logs              ├─> tunnel ─> agent kube proxy (impersonates caller) ─> apiserver
+hubctl port-forward            ─> hub /api/v1/pods/{id}/portforward (upg) ─┘      RBAC: owner's RoleBinding, or admin
 ```
 
-**Kubernetes objects per pod** (rendered by the hub, applied by the agent):
-- **Namespace** `hub-pods`, or one per user (decision D1). Pod Security `baseline`, a default-deny NetworkPolicy plus allow-egress to the internet, and blocked egress to the cluster's internal ranges and the metadata IP.
-- **PVC** `pod-<id>-data`: the requested size, from the default StorageClass or one the admin chose per cluster; mounted at `/workspace`.
-- **StatefulSet** `pod-<id>`, 1 replica:
-  - `resources.limits["nvidia.com/gpu"] = N`;
-  - `nodeSelector nvidia.com/gpu.product = <model>`;
-  - `runtimeClassName` if the cluster needs one;
-  - `/dev/shm` as a memory emptyDir (PyTorch needs it);
-  - `allowPrivilegeEscalation: false`, capabilities dropped (decision D5 on root);
-  - `automountServiceAccountToken: false`;
-  - labels `hub.local/managed`, `hub.local/pod-id` and `hub.local/owner`.
-- **Service** `pod-<id>`: the exposed ports (ClusterIP). The hub reaches them through the tunnel.
-- **Stop** = replicas 0; the PVC is kept, and GPU-hours stop counting. **Start** = replicas 1. **Destroy** = delete all, including the PVC (with a confirmation).
+### 3.1 Kubernetes objects
+
+All objects are rendered by the hub and applied by the agent. Names use the pod ID (`pod-` + 10 base32 chars) as is: StatefulSet `pod-k3jax2m4pq`, PVC `pod-k3jax2m4pq-data`, Kubernetes pod `pod-k3jax2m4pq-0`. **Not** `pod-<id>` (that would give `pod-pod-…`).
+
+Per **user who has pods on the cluster**:
+- **Namespace `hub-<userId>`**, e.g. `hub-u-abcdefghij` (D1).
+  - Labels: `hub.local/managed=true`, `hub.local/owner=<userId>`, `pod-security.kubernetes.io/enforce=baseline`, `pod-security.kubernetes.io/warn=restricted`.
+- **RoleBinding `hub-pod-user`** → ClusterRole `hub-pod-user` (installed by the install manifest, §4.3).
+  - Subject: User `hub:<provider>:<username>`, the exact identity the hub sends for this user (doc 10 §9.1).
+- **NetworkPolicy `hub-pods-default`**:
+  - `podSelector: {}`, policyTypes Ingress and Egress.
+  - Ingress: only from namespace `hub-system`, for the agent's service proxy in P2. Exec and port-forward go apiserver → kubelet, so this policy doesn't affect them.
+  - Egress, DNS: allow UDP/TCP 53 to `kube-system`.
+  - Egress, internet: allow `0.0.0.0/0` except `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `169.254.0.0/16` (metadata).
+  - Egress, internal: plus each CIDR in the cluster's `podEgressAllowCIDRs` (D10).
+
+Per **pod**:
+- **PVC `<podId>-data`**:
+  - Size = disk GiB; RWO.
+  - StorageClass: the cluster's pod setting, or the default class. If there is neither, the offer shows `unavailableReason` and create is refused.
+  - Mounted at `/workspace`.
+  - A separate object, not `volumeClaimTemplates`, so the hub controls its lifetime.
+- **StatefulSet `<podId>`**, `serviceName: <podId>`:
+  - Replicas: 1, or 0 when stopped.
+  - Container `main`:
+    - Image: from the template, or the custom image. `imagePullPolicy: IfNotPresent`.
+    - Command and args: template or user values. Empty means the image's default.
+    - Env: sorted by key, plus proxy env from the cluster's pod settings (D10).
+    - Ports: as requested (TCP).
+  - Resources:
+    - `nvidia.com/gpu: N` in requests and limits.
+    - CPU request = per-GPU share × N, with no CPU limit.
+    - Memory request = limit = per-GPU share × N (§5.3).
+    - `ephemeral-storage` limit: template value, default 50Gi. pip/conda installs outside `/workspace` then evict the pod instead of filling the node.
+  - Scheduling and runtime:
+    - `nodeSelector: {nvidia.com/gpu.product: <exact label value>}`.
+    - Toleration `{key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}`. The Operator adds no taint, but many admins and managed clouds do.
+    - `runtimeClassName` only if the cluster's pod setting has one. GPU Operator 26.x injects GPUs via CDI without one.
+  - Volumes:
+    - `/workspace`: the PVC.
+    - `/dev/shm`: emptyDir `medium: Memory`, `sizeLimit` = template value, default 50% of the memory limit. It counts against the memory limit.
+  - Security (D5):
+    - Container: `allowPrivilegeEscalation: false`, `capabilities.drop: [NET_RAW]` (keeps the runtime defaults), `seccompProfile: RuntimeDefault`. No `runAsNonRoot`, so the image's user applies (root allowed).
+    - Pod: `fsGroup` from the template (e.g. 100 for Jupyter docker-stacks images), so a non-root image can write `/workspace`.
+    - Pod: `automountServiceAccountToken: false`, `enableServiceLinks: false`, `terminationGracePeriodSeconds: 10`.
+    - No probes: the user's process is opaque.
+  - Labels on all pod objects and the pod template: `hub.local/managed=true`, `hub.local/pod-id`, `hub.local/owner`, `app.kubernetes.io/name=gpu-pod`, `app.kubernetes.io/managed-by=hub`.
+  - Annotation `hub.local/spec-hash`.
+- **Service `<podId>`**: ClusterIP with the requested ports. Rendered only if the pod has ports.
+
+### 3.2 Lifecycle
+
+- **Stop:** the StatefulSet is rendered with replicas 0. The PVC stays, and GPU time stops.
+- **Start:** replicas 1. The pod may stay Pending until a GPU is free. With node-local storage (local-path, OpenEBS LocalPV, TopoLVM) it waits on **the node that holds the disk**, and the message says so.
+- **Restart:** the hub asks the agent to delete the Kubernetes pod (`restartPodIds` in desired state). The StatefulSet recreates it on the same node, and the GPU is kept.
+- **Destroy:** the hub stops rendering the StatefulSet, Service and PVC, and adds the PVC to the **tombstones** (§4.2). The namespace, RoleBinding and NetworkPolicy stay while the user has other pods on that cluster. A namespace tombstone removes them once the last pod is gone.
+- **User deleted or disabled (D8):** the hub sets all their pods to desired `stopped` and lists them to admins as orphaned. Admins destroy them.
+- Someone deleting the StatefulSet with kubectl: the agent re-applies it from desired state. The ledger shows a gap.
+- On node failure, a StatefulSet pod with an RWO PVC stays Terminating until the node is removed or force-deleted (standard StatefulSet behaviour). Document it.
 
 ## 4. Agent changes (Agent engineer)
 
-- **GPU inventory in the status report**, per node: name, Ready, GPU product, memory MiB, count, allocatable, allocated (the sum of `nvidia.com/gpu` requests of running pods), CUDA driver major.minor, and the driver version. Also the default StorageClass.
-- **Pod status** for `hub.local/pod-id` objects:
-  - phase: Pending (with reason: Unschedulable / insufficient GPU), PullingImage, Running, Stopped, Failed (CrashLoop / ImagePull / OOM);
-  - node, start time, restart count, last termination reason.
-- **RBAC:** the agent's Role in the pods namespace or namespaces: statefulsets, services, pvcs, networkpolicies, pods/exec, pods/log, pods/portforward. ClusterRole: nodes get/list and pods list (for allocation).
-- **Testing without GPUs:** on kind, fake GPUs by patching node status capacity `nvidia.com/gpu: 4` and adding the GFD labels by hand. The e2e does this, and pods then schedule with a tiny CPU image.
+### 4.1 Inventory in the status report
+
+**Per node:**
+
+| Field | Source |
+|---|---|
+| name, Ready, unschedulable (cordoned) | the node object |
+| GPU product, raw | `nvidia.com/gpu.product` |
+| memory MiB | `nvidia.com/gpu.memory` |
+| family | `nvidia.com/gpu.family` |
+| compute major/minor | `nvidia.com/gpu.compute.major/minor` |
+| **CUDA major/minor** (max the driver supports) | `nvidia.com/cuda.runtime-version.major/minor`. If missing, the deprecated `nvidia.com/cuda.runtime.major/minor`. **Not `cuda.driver.*`: in GFD that is the driver version (e.g. 550)** |
+| driver version | `nvidia.com/cuda.driver-version.full`, else the deprecated `cuda.driver.major` `.minor` `.rev` joined with dots |
+| sharing strategy, replicas | `nvidia.com/gpu.sharing-strategy`, `nvidia.com/gpu.replicas` |
+| GPU allocatable | `status.allocatable["nvidia.com/gpu"]` |
+| GPU allocated | sum of effective `nvidia.com/gpu` requests of pods with `spec.nodeName = node` and phase ∉ {Succeeded, Failed}. Effective = max(max init container, sum of app containers). One cluster-wide pod list (field selector `status.phase!=Succeeded,status.phase!=Failed`), grouped by node |
+| CPU and memory allocatable | the node object |
+
+- Nodes without the product label, or with 0 GPU allocatable, are reported without GPU fields. The cluster still counts them.
+- The agent reports raw values. The model filter (§1.2) is the hub's job.
+- **StorageClasses:** name, provisioner, default (annotation), volumeBindingMode, allowVolumeExpansion, and `nodeLocal`. `nodeLocal` = provisioner in a known list (`rancher.io/local-path`, `openebs.io/local`, `local.csi.openebs.io`, `topolvm.io`, `kubernetes.io/no-provisioner`, `lvm.csi.metal-stack.io`). It's a hint.
+- `podsSupported: true` once the agent has this version and its RBAC check (a SelfSubjectAccessReview for `create namespaces`) passes.
+
+### 4.2 Desired state, apply and prune
+
+- `DesiredState` gains:
+  - `namespaces []string`: the managed set. `namespace` stays `hub-workloads` for compatibility.
+  - `deletePVCs []ObjectRef`, `deleteNamespaces []string`: tombstones.
+  - `restartPods []RestartRef`. Each ref has a pod ID and the UID to replace, so a restart happens once.
+- Tombstones and restarts are idempotent. The hub keeps them in desired state until the agent's status shows the object gone (or the UID changed).
+- **Guard:** every object's namespace must be `hub-workloads` or match `^hub-u-[a-z2-7]{10}$`, and that namespace must be in `namespaces`. Namespace objects themselves must match the same pattern.
+- Allowed kinds: Deployment and Service (as today), plus Namespace, StatefulSet, PersistentVolumeClaim, NetworkPolicy and RoleBinding. A RoleBinding may only reference ClusterRole `hub-pod-user`. Anything else is rejected.
+- **Prune by absence:** only StatefulSets, Services, NetworkPolicies, RoleBindings (and Deployments), in managed namespaces, labelled `hub.local/managed=true`.
+- **PVCs and Namespaces are never pruned by absence.** They are deleted only by tombstone. This guards users' disks against a restored or old hub DB, render bugs, and cluster-ID mix-ups.
+- Order: namespaces first, then the rest. Deletions: StatefulSet before PVC. Namespace tombstones last, and only if no managed PVC remains in that namespace.
+- `planPrune` and the tombstone planning stay pure functions with table tests.
+
+### 4.3 RBAC in the install manifest
+
+The manifest lives in gpucloud-hub `internal/install`. Changes:
+- **ClusterRole `hub-pod-user`:**
+  - `pods`: get, list, watch.
+  - `pods/exec`, `pods/portforward`: create, get.
+  - `pods/log`: get.
+  - `events`: get, list, watch.
+  - No create on workloads, so nobody bypasses the hub.
+- **Agent ClusterRole additions:**
+  - `namespaces`: get, list, create, patch, delete.
+  - Cluster-wide: `statefulsets`, `services`, `persistentvolumeclaims`, `networkpolicies` and `rolebindings`, each with get, list, watch, create, patch, delete.
+  - `pods`: get, list, watch, delete. Delete is for restarts.
+  - `storageclasses`: get, list.
+  - `bind` on `clusterroles` with resourceNames `hub-pod-user`.
+  - The agent also holds the `hub-pod-user` rules itself.
+  - Impersonate: groups gain `hub:users`.
+  - RBAC can't scope by namespace prefix, so the agent guard (§4.2) is the control. Documented hardening: a ValidatingAdmissionPolicy limiting the agent SA to namespaces labelled `hub.local/managed=true`.
+- No binding for `hub:users` (§1.1).
+- **Upgrade note:** existing clusters must re-apply `install.yaml` to get the new RBAC. Until they do, the agent reports `podsSupported=false` and the hub hides their offers with "agent needs re-install".
+
+### 4.4 Pod status
+
+The agent reports status for every pod ID in the applied desired state, plus `presentPodIds` (`hub.local/pod-id` values on managed StatefulSets and PVCs).
+
+The phase comes from a pure function, `status/podphase.go`, with table tests for every row. Rules in order:
+
+| Condition | Phase | Message |
+|---|---|---|
+| desired stopped, no pod object | `Stopped` | |
+| desired stopped, pod still exists | `Stopping` | |
+| StatefulSet not found | `Pending` | `creating` |
+| PVC `Pending`, pod not scheduled, and a PVC event other than WaitForFirstConsumer | `Pending` | `waiting for disk: <event message>` |
+| `PodScheduled=False`, reason `Unschedulable` | `Pending` | `waiting for a free GPU: <condition message>`. If the PVC has annotation `volume.kubernetes.io/selected-node`, add `(disk lives on node X)` |
+| container waiting `InvalidImageName` or `CreateContainerConfigError` | `Failed` | `<reason>: <message>` (300 chars) |
+| container waiting `ErrImagePull`/`ImagePullBackOff` for > 10 min since PodScheduled | `Failed` | `<reason>: <message>` |
+| container waiting `ErrImagePull`/`ImagePullBackOff` (shorter), or `ContainerCreating` | `Pulling` | `pulling image (started 3m ago)`, or `retrying: <message>`. Images are 5–15 GB, and transient pull timeouts happen (seen in the prototype), so **don't fail on the first ErrImagePull** |
+| `CrashLoopBackOff` and restartCount ≥ 3 | `Failed` | `CrashLoopBackOff: <last termination reason / exit code>`, e.g. `OOMKilled`. The GPU is still held: the message tells the user to Stop |
+| container running | `Running` | empty |
+| otherwise | `Pending` | the first notable state |
+
+Each pod status also carries:
+- node;
+- the Kubernetes pod's UID;
+- `scheduledAt` (PodScheduled `lastTransitionTime`);
+- `runningAt` (container `state.running.startedAt`);
+- `endedAt` (when the pod is terminating or terminated);
+- restart count and last termination reason.
+
+### 4.5 Testing without GPUs (proven in the prototype)
+
+- On kind, patch node status `capacity` and `allocatable` `nvidia.com/gpu: "4"` (JSON patch, `kubectl patch node --subresource=status`), then add the GFD labels by hand: product `NVIDIA-H100-80GB-HBM3`, `cuda.runtime-version.major/minor`, and so on. The exact commands are in the research notes.
+- The fake capacity survives kubelet status updates and a kubelet restart.
+- Pods run a side-loaded tiny image (`kind load docker-image`, `IfNotPresent`) with `sleep infinity`, through the hidden `mock` template. Pulls from Docker Hub inside kind timed out locally.
+- A second fake node, or a label with a non-offered model (e.g. `NVIDIA-RTX-A4000`), tests the model filter.
 
 ## 5. Hub changes (Backend)
 
-- **gpucloud-api types:** `GPUOffer`, `NodeGPU` in `ClusterStatus`, `PodTemplate`, `CreatePodRequest`, `Pod`, `PodPhase`, plus validation:
-  - GPU count 1–8;
-  - disk 10–2048 GiB;
-  - ports 1–65535, at most 10;
-  - env at most 50;
-  - image reference format;
-  - the start command.
-- **Store:** a `pods` table (id `pod-…`, owner, cluster, template or image, gpu model + count, disk, env, ports, command, desired state running|stopped, phase, timestamps) and a GPU-hours ledger (start/stop intervals) for later reports.
-- **Offers:** computed from the latest status of connected clusters, grouping nodes by (cluster, GPU product, memory, CUDA). Free GPUs = allocatable − allocated, minus pending hub pods.
-- **Templates:** a catalog like the runtimes one:
-  - `cuda-base`, `pytorch`, `jupyter-pytorch` (Jupyter on 8888, token in env), `vllm` (dev), `custom`;
-  - pinned tag@digest per ADR 0002;
-  - each states its minimum CUDA version, so offers below it are hidden.
-- **API:**
-  - `GET /api/v1/pods/offers` (filters), `GET /api/v1/pods/templates`;
-  - `POST /api/v1/pods`, `GET /api/v1/pods`, `GET /api/v1/pods/{id}`, `POST /api/v1/pods/{id}/stop`, `/start`, `DELETE /api/v1/pods/{id}`;
-  - `GET /api/v1/pods/{id}/logs` (stream);
-  - `GET /api/v1/pods/{id}/exec` (WebSocket, same frame protocol as the web shell, but an exec into the pod, not the hub's rbash).
-- **Access rules:**
-  - users see and act on their own pods;
-  - admins see everyone's;
-  - exec, logs and port-forward only by the owner or an admin;
-  - who may create pods depends on decision D2.
-- **Desired state:** pods are rendered next to inference endpoints, in the same revision and prune scheme.
-- **Events:** `pod.created`, `pod.started`, `pod.stopped`, `pod.deleted` and `pod.failed`.
+### 5.1 gpucloud-api types (P1-1, tag v0.9.0)
+
+The names below are binding. The field lists are a minimum.
+
+**Inventory and offers:**
+- `NodeInventory`: name, ready, unschedulable, gpuProduct, gpuMemoryMiB, gpuFamily, computeMajor, computeMinor, cudaMajor, cudaMinor, driverVersion, sharingStrategy, gpuReplicas, gpuAllocatable, gpuAllocated, cpuAllocatableMilli, memoryAllocatableBytes.
+- `StorageClassInfo`: name, provisioner, default, volumeBindingMode, allowVolumeExpansion, nodeLocal.
+- `AgentStatus` gains:
+  - `podsSupported bool`;
+  - `nodes []NodeInventory`;
+  - `storageClasses []StorageClassInfo`;
+  - `pods []PodStatus`;
+  - `presentPodIds []string`.
+- `GPUModel` constants: A40, H100, H200, B200.
+- `ModelForProduct(label string) (GPUModel, variant string, ok bool)`, implementing the §1.2 rule, with its table test.
+- `GPUOffer`:
+  - Identity: clusterId, clusterName, model, variant, gpuProduct (exact label), gpuMemoryMiB, cuda (`"12.4"`), cudaMajor, cudaMinor, driverVersion, shared.
+  - Capacity: gpuTotal, gpuFree, maxGpusPerPod, nodes.
+  - Per GPU: cpuPerGpuMilli, memoryPerGpuBytes.
+  - Disk: maxDiskGiB, storageClass, diskNodeLocal.
+  - `unavailableReason`, e.g. "no StorageClass", "agent needs re-install".
+
+**Pods:**
+- `PodPhase`: Pending | Pulling | Running | Stopping | Stopped | Failed | Deleting.
+- `PodPort`: port, name, protocol (`TCP` only in P1).
+- `PodTemplate`: id, displayName, description, image, minCudaMajor, minCudaMinor, minVramMiB, defaultDiskGiB, minDiskGiB, ports, env, command, args, fsGroup, shmSizeLimit, ephemeralStorage, jupyter (bool), hidden.
+- `CreatePodRequest`: clusterId, name, template, image (custom only), gpuProduct, gpus, diskGiB, env, ports, command, args.
+- `Pod`:
+  - Identity and owner: id, ownerId, ownerName, clusterId, clusterName, name.
+  - Spec: template, image, model, gpuProduct, gpus, diskGiB, cpu, memory, env, ports, command, args.
+  - State: desired (`running`|`stopped`), phase, message, node, orphaned, gpuSeconds.
+  - Times: scheduledAt, runningAt, createdAt, updatedAt.
+  - `jupyterToken` (owner/admin only).
+- `PodStatus`: id, phase, message, node, uid, scheduledAt, runningAt, endedAt, restarts, lastTermination.
+- `ClusterPodSettings`: storageClass, maxDiskGiB (default 200), runtimeClassName, podEgressAllowCIDRs, httpProxy, httpsProxy, noProxy.
+
+**Desired state:** the `DesiredState` additions from §4.2, with `ObjectRef` and `RestartRef` types.
+
+**Validation** (all errors at once, as spec 09 §5.1):
+
+| Field | Rule |
+|---|---|
+| name | DNS label ≤ 32, unique per owner among non-deleted pods |
+| gpuProduct | maps to an offered model (§1.2) |
+| gpus | 1–8, and ≤ the most GPUs allocatable on any single matching node; otherwise `no node has N GPUs` |
+| diskGiB | 10–2048, ≥ template min, ≤ cluster `maxDiskGiB` |
+| ports | ≤ 10, unique, 1–65535 |
+| env | ≤ 50; keys `^[A-Za-z_][A-Za-z0-9_]*$` and not starting `NVIDIA_` (guards against `NVIDIA_VISIBLE_DEVICES=all`); values ≤ 4096 |
+| image | only for operator/admin with custom images allowed; ≤ 256 chars; a valid reference (`distribution/reference` grammar) |
+| command, args | ≤ 32 items each, ≤ 1024 chars per item |
+| podEgressAllowCIDRs | valid CIDRs, ≤ 32 |
+
+### 5.2 Store
+
+- `pods` table: id, owner_id, cluster_id, name, template, image, model, gpu_product, gpus, disk_gib, cpu, memory, env_json, ports_json, command_json, args_json, desired (`running`|`stopped`), phase, message, node, uid, scheduled_at, running_at, jupyter_token, orphaned, deleting, created_at, updated_at.
+  - Unique (owner_id, name) where deleting = 0.
+- `pod_gpu_intervals`: pod_id, owner_id, cluster_id, node, pod_uid, gpus, scheduled_at, running_at, ended_at (NULL = open). Keyed by (pod_id, pod_uid).
+- `cluster_pod_settings`: one row per cluster.
+- `pod_cluster_ops`: tombstones and restart requests, kept until the agent confirms them.
+- Every pod change bumps `clusters.desired_revision` in the same transaction and notifies, as endpoints do.
+
+### 5.3 Offers
+
+- Computed on request from the latest status of connected clusters with `podsSupported`.
+- Use nodes that are Ready, not cordoned, and whose product maps to an offered model (§1.2) at or above that model's minimum CUDA.
+- Group them by (cluster, exact product, memory, CUDA).
+- `gpuFree` = Σ(allocatable − allocated) − GPUs of this hub's pods on that cluster and product that are desired running but have no `scheduledAt`. Clamp at 0.
+- `maxGpusPerPod` = max over the group's nodes of free on that node. A pod can't span nodes.
+- Per-GPU share = min over the group's nodes of ⌊0.9 × allocatable ÷ GPU count⌋, for CPU and for memory.
+- Filters and sort as in §1. CUDA is compared as (major, minor) integers, so 12.10 > 12.4.
+- Templates disable offers below their min CUDA or VRAM.
+- Races: two users can still pick the last GPU. The loser stays **Pending** ("waiting for a free GPU"), not Failed. Pods queue, and the user can Stop or Destroy.
+
+### 5.4 Templates
+
+The catalog is code, like `runtimes.go`. Digests are pinned and verified in P1-3, per ADR 0002. Every image must support CUDA 12.8 (Blackwell) or state a higher minimum.
+
+| Template | Image | Command and ports | Other |
+|---|---|---|---|
+| `cuda-base` | `nvidia/cuda` base (Ubuntu) | `sleep infinity` | |
+| `pytorch` | `pytorch/pytorch` runtime, CUDA 12.8+ | `sleep infinity` | |
+| `jupyter-pytorch` | Jupyter docker-stacks `pytorch-notebook` CUDA tag | Jupyter Lab on 8888, `--ServerApp.root_dir=/workspace` | fsGroup 100; the hub generates a per-pod token into `JUPYTER_TOKEN` |
+| `vllm` | the same pin as the vLLM runtime | command overridden to `sleep infinity` | a dev box |
+| `mock` | `HUB_MOCK_IMAGE` | `sleep infinity` | hidden unless `HUB_ENABLE_MOCK_RUNTIME=true` |
+
+- **custom:** operators and admins, only when `HUB_PODS_ALLOW_CUSTOM_IMAGES=true` (D3; default false).
+
+### 5.5 API
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/api/v1/pods/offers?model=&gpus=&vramMin=&cudaMin=&diskMin=&cluster=&sort=` | viewer+ | `[]GPUOffer` |
+| GET | `/api/v1/pods/templates` | viewer+ | Custom hidden for viewer/user |
+| POST | `/api/v1/pods` | user, operator, admin (D2) | `201 Pod`. Allowed while the cluster is disconnected: it then waits |
+| GET | `/api/v1/pods?all=` | own pods; `all=true` admin only | |
+| GET | `/api/v1/pods/{id}` | owner or admin | |
+| POST | `/api/v1/pods/{id}/stop`, `/start`, `/restart` | owner or admin | |
+| DELETE | `/api/v1/pods/{id}` | owner or admin | `202`, phase Deleting |
+| GET | `/api/v1/pods/{id}/logs?follow=&tailLines=` | owner or admin | Streams `pods/log` |
+| GET (WS) | `/api/v1/pods/{id}/exec` | owner or admin | CSRF Origin check |
+| GET/POST (upgrade) | `/api/v1/pods/{id}/portforward` | owner or admin | Upgrade-aware reverse proxy to the fixed path `/api/v1/namespaces/<ns>/pods/<podId>-0/portforward`. hubctl points client-go's port-forward dialer (WebSocket, SPDY fallback) at this URL. Needed because `user` has no `/k8s` |
+| GET | `/api/v1/pods/{id}/events` | owner or admin | Hub events + Kubernetes events for the pod |
+| GET, PUT | `/api/v1/clusters/{id}/pod-settings` | admin | `ClusterPodSettings` |
+
+- **Identity on pod endpoints:** logs, exec and portforward go through the cluster's tunnel transport with the caller's identity headers: user `hub:<provider>:<username>` and the group for their role (`hub:users` for `user`).
+  - The agent impersonates the caller, so Kubernetes RBAC is the second check. The owner gets in through the RoleBinding, an admin through cluster-admin.
+  - An operator who isn't the owner fails both the hub check and RBAC.
+- **Exec WebSocket:** the frame protocol is the same as spec 09 §10 (binary stdin/stdout, JSON `resize`, a `ready` frame).
+  - The hub runs a client-go `remotecommand` exec (WebSocket executor with SPDY fallback).
+  - Command: `sh -c 'command -v bash >/dev/null && exec bash -l || exec sh'`, with a TTY.
+  - Limits: `HUB_POD_EXEC_MAX_SESSIONS` (default 50); idle timeout as the web shell.
+- **Admin access (D7):** when an admin who isn't the owner uses exec, logs or portforward, the hub records `pod.admin_access` (who, what). The owner sees it in the pod's events.
+- **Events:** `pod.created`, `pod.started`, `pod.stopped`, `pod.restarted`, `pod.phase_changed`, `pod.failed`, `pod.delete_requested`, `pod.deleted`, `pod.exec_opened`, `pod.exec_closed`, `pod.admin_access`, `pod.orphaned`.
+  - Events gain a `podId` column and filter. A `user` sees only events of their own pods.
+
+### 5.6 GPU-hour ledger (recorded in P1, shown in P2; D11)
+
+- An interval opens when a pod status first carries `scheduledAt` for a pod UID. It closes when that UID ends (stop, restart, eviction, destroy) or the cluster is deleted.
+  - `ended_at` = the agent's `endedAt`, else that report's time, else the cluster's `last_seen_at`.
+- A new UID (restart, eviction, node failure) opens a new interval and records its node. CrashLoop time counts, because the GPU is held.
+- While the agent is disconnected, intervals stay open. The next report continues or closes them.
+- All times are clamped to [pod created_at, now].
+- `gpuSeconds` on `Pod` = Σ gpus × (ended_at or now − scheduled_at), stored as integer seconds. GPU count is immutable after create in P1.
 
 ## 6. Portal (Frontend) and CLI (Backend)
 
-- **Portal:** Offers page (filter bar + cards, URL keeps filters), Create pod form, My pods list, Pod detail (status, terminal tab with xterm, logs tab, events, actions), and the admin's All pods view.
-- **CLI:** the `hubctl pod` commands from §1; `port-forward` goes through the hub's kube proxy (owner only), so Jupyter works at `localhost:8888` in phase 1.
+- **Portal:**
+  - Offers page: filter bar, cards, filters in the URL.
+  - Create pod form with template picker, validation messages and the CLI preview.
+  - My pods list, polling every 5 s.
+  - Pod detail: status, terminal tab (xterm; the existing web-shell component, pointed at `/api/v1/pods/{id}/exec`), logs tab (follow), events, actions, connection info.
+  - Admin: All pods view (incl. orphaned) and the cluster pod-settings form.
+  - Navigation by role (§1.1).
+- **CLI:** the `hubctl pod` commands from §1.
+  - `exec` uses the exec WebSocket.
+  - `logs -f` uses the logs endpoint.
+  - `port-forward <pod> 8888[:8888]` uses `/api/v1/pods/{id}/portforward`. So Jupyter works at `localhost:8888` in P1, for every role that can own pods.
 
 ## 7. Phases
 
 | Phase | Content |
 |---|---|
-| **P1 (MVP)** | GPU inventory, offers with filters, templates, create, stop, start, destroy, status, browser terminal, logs, events, `hubctl pod` incl. port-forward, GPU-hour ledger (recorded, not yet shown), fake-GPU e2e on kind, docs |
-| **P2** | Browser links to pod HTTP ports (Jupyter, ComfyUI, etc.) on per-pod subdomains `p-<id>.<host>` with their own origin (needs a wildcard certificate: on-demand TLS or the internal CA), SSH via `hubctl pod ssh` / VS Code ProxyCommand, GPU-hour usage page, per-user quotas (max GPUs, max pods, max disk), idle auto-stop |
-| **P3** | Prices per GPU model and cost reports (or the OpenCost add-on), GPU utilisation per pod (DCGM add-on), snapshots / save as template, scheduling across clusters automatically ("any cluster"), reservations, **a vcluster per user** (add-on, ADR 0004: the user's own virtual Kubernetes inside their `hub-u-<id>` namespace, with kubectl through the hub; the user plans to add this later) |
+| **P1 (MVP)** | `user` role; per-user namespaces + RBAC; GPU inventory; offers for the four models with filters; templates; create, stop, start, restart, destroy (tombstones); status; browser terminal; logs; events; `hubctl pod` incl. port-forward; cluster pod settings; GPU-hour ledger (recorded); orphaned pods; fake-GPU e2e on kind; docs (cluster requirements, security model) |
+| **P2** | Browser links to pod HTTP ports (Jupyter, ComfyUI, …) on per-pod subdomains `p-<id>.<host>` with their own origin (wildcard certificate: on-demand TLS or the internal CA); SSH via `hubctl pod ssh` / VS Code ProxyCommand; GPU-hour usage page; per-user quotas (ResourceQuota in the user namespace + hub checks); idle and failed auto-stop; GPU model list as an admin setting; on-start script; private registry auth; user templates; account env/secrets; `hubctl pod cp`; recycle (re-pull); NetworkPolicy self-test badge; `hostUsers: false` where supported; pre-pull DaemonSet and a "cached" badge; compute-capability and driver filters; max lifetime |
+| **P3** | Prices per GPU model and cost reports (or the OpenCost add-on); GPU utilisation per pod (DCGM add-on); snapshots / save as template; volumes; disk resize; free-disk filter from `CSIStorageCapacity`; MIG slices; automatic scheduling across clusters ("any cluster"); reservations; interruptible low-priority pods; **a vcluster per user** (add-on, ADR 0004: the user's own virtual Kubernetes inside their `hub-u-<id>` namespace, with kubectl through the hub; planned) |
 
 ## 8. Tasks for P1
 
-| Task | Chat | Repos |
-|---|---|---|
-| P1-0 | Backend + Frontend | The `user` role (§1.1): gpucloud-api `RoleUser` (tag v0.8.0), hub authz matrix and `/k8s` 403, doc 10 §2; portal navigation by role; `hubctl user create --role user`. Comes first, since it doesn't wait on the GPU research |
-| P1-1 | GPU Pods (design owner) + Backend | gpucloud-api: pod types and validation; tag v0.9.0 |
-| P1-2 | Agent engineer | agent: GPU inventory, pod status, RBAC in the install manifest |
-| P1-3 | Backend | hub: store, offers, templates, API, desired-state render, events, authz |
-| P1-4 | Backend | hub: exec WebSocket and logs stream for pods |
-| P1-5 | Frontend | portal: offers, create, my pods, detail with terminal and logs |
-| P1-6 | Backend | cli: `hubctl pod …` |
-| P1-7 | Tester | e2e with fake GPUs on kind; docs; real-GPU check on staging |
+| Task | Owner | Repos | Depends on |
+|---|---|---|---|
+| P1-0 | Backend + Frontend | The `user` role (§1.1): gpucloud-api `RoleUser` (tag v0.8.0), hub authz matrix and `/k8s` 403, doc 10 §2; portal navigation by role; `hubctl user create --role user`. Comes first. The `hub:users` group is added to the agent check in P1-2 | none |
+| P1-1 | Backend | gpucloud-api: pod, inventory, offer, template and desired-state types; `ModelForProduct`; validation; tests; tag v0.9.0 | P1-0 |
+| P1-2 | Agent engineer | agent: inventory, storage classes, pod status + phase function, multi-namespace guard, new kinds, tombstones, restarts, `hub:users` group, `podsSupported`. gpucloud-hub `internal/install`: RBAC (§4.3) + golden | P1-1 |
+| P1-3 | Backend | hub: migrations, store, ledger, offers, templates (verified pins), cluster pod settings, desired-state render (golden tests), API, authz, events, status ingest, orphaning on user delete/disable | P1-1 |
+| P1-4 | Backend | hub: exec WebSocket, logs stream, portforward proxy, events endpoint, admin-access events | P1-3 |
+| P1-5 | Frontend | portal: offers, create, my pods, detail with terminal and logs, admin views | P1-1 (types); P1-3/4 to run |
+| P1-6 | Backend | cli: `hubctl pod …` incl. port-forward | P1-3/4 |
+| P1-7 | Tester | e2e with fake GPUs on kind: create → Running → exec `echo ok` → logs → stop releases GPU → start → restart keeps node → destroy deletes PVC; a second `user` can't exec, log or port-forward into the first user's pod (hub and RBAC); a `user` gets 403 on `/k8s`; over-ask stays Pending; a non-offered GPU label is left out of offers. Plus docs and a real-GPU check on staging | all |
 
-The GPU Pods chat owns this spec: it answers questions from the role chats, keeps the plan current, and reviews each task against it. The main session still commits.
+- P1-2 and P1-3 can run in parallel after P1-1. P1-5 can start on the API types.
 
 ## 9. Decisions (made 2026-11-29)
 
 | # | Question | Decision |
 |---|---|---|
-| D1 | Namespaces | **One per user**, `hub-u-<id>`, created by the agent from desired state. Later it maps to per-team namespaces and to a vcluster per user |
+| D1 | Namespaces | **One per user**, `hub-u-<id>`, created by the agent from desired state. A RoleBinding there makes Kubernetes enforce owner-only access too. Later it maps to per-team namespaces and to a vcluster per user |
 | D2 | Who may create pods | **user, operator and admin** (each manages their own); viewers only see offers |
-| D3 | Images | **Templates** (the apps we provide). Custom images only for operators and admins, and only when the admin switch is on |
-| D4 | Disk | **Persistent PVC**; destroy deletes it |
-| D5 | Root in the container | **Allowed**, with privilege escalation off, capabilities dropped, no host access and no service-account token. Documented as not a hard sandbox |
-| D6 | GPU clusters | **NVIDIA GPU Operator** required (device plugin + GFD labels) |
+| D3 | Images | **Templates** (the apps we provide). Custom images only for operators and admins, and only when the admin switch is on. Custom images are the main container-escape risk (nvidia-container-toolkit CVEs such as CVE-2024-0132 and CVE-2025-23266) |
+| D4 | Disk | **Persistent PVC.** Destroy deletes it, by tombstone only, never by absence |
+| D5 | Root in the container | **Allowed**, with privilege escalation off, seccomp RuntimeDefault, runtime-default capabilities minus `NET_RAW`, no host access (PSA baseline) and no service-account token. Documented as not a hard sandbox. **Correction:** dropping *all* capabilities breaks `chown`/`setuid`, and so `apt-get` (proven in the prototype). P2: user namespaces (`hostUsers: false`) |
+| D6 | GPU clusters | **NVIDIA GPU Operator** required (device plugin + GFD labels), a current patched release (26.7.x at writing), a CNI that enforces NetworkPolicy (Calico, Cilium, k3s, kind ≥ 0.24; **not** plain flannel), and a StorageClass |
 | D7 | Admin access to a user's pod | Admins can open the terminal, logs and port-forward on any pod. Each use is recorded as an event (`pod.admin_access`) that the owner sees |
 | D8 | User deleted or disabled | Their pods are **stopped** (GPUs freed, disk kept) and shown to admins as orphaned; admins destroy them |
 | D9 | GPU models | **A40, H100, H200, B200** only (§1.2) |
+| D10 | Pod egress to internal networks | **Blocked by default** (RFC1918, CGNAT, metadata). Per-cluster `podEgressAllowCIDRs` and optional proxy env set by the admin, e.g. a campus proxy or mirrors. |
+| D11 | When GPU-hours count | **From GPU bound** (scheduled, including image pull, because others can't use the GPU) until the pod is gone. `runningAt` is recorded too. |
+| D12 | Local fake-GPU e2e | Needs `fs.inotify.max_user_instances` ≥ 512 on the Docker host when several kind/k3d clusters run (docs/install.md troubleshooting). CI isn't affected |
