@@ -363,10 +363,11 @@ The catalog is code, like `runtimes.go`. Digests are pinned and verified in P1-3
   - The agent impersonates the caller, so Kubernetes RBAC is the second check. The owner gets in through the RoleBinding, an admin through cluster-admin.
   - An operator who isn't the owner fails both the hub check and RBAC.
 - **Exec WebSocket:** the frame protocol is the same as spec 09 §10 (binary stdin/stdout, JSON `resize`, a `ready` frame).
-  - The hub runs a client-go `remotecommand` exec (WebSocket executor with SPDY fallback).
+  - The hub speaks the Kubernetes `v5.channel.k8s.io` WebSocket exec protocol itself, with `coder/websocket`. The hub stays free of client-go, and Kubernetes ≥ 1.30 is required for pods. The path is fixed from the pod row, never client-supplied.
   - Command: `sh -c 'command -v bash >/dev/null && exec bash -l || exec sh'`, with a TTY.
   - Limits: `HUB_POD_EXEC_MAX_SESSIONS` (default 50); idle timeout as the web shell.
 - **Admin access (D7):** when an admin who isn't the owner uses exec, logs or portforward, the hub records `pod.admin_access` (who, what). The owner sees it in the pod's events.
+- **Authz:** new action `ActionPods` (user, operator, admin). Offers and templates need only `ActionSelf`. A caller who is neither the owner nor an admin gets **404** on every `/pods/{id}` route, so pod IDs can't be probed.
 - **Events:** `pod.created`, `pod.started`, `pod.stopped`, `pod.restarted`, `pod.phase_changed`, `pod.failed`, `pod.delete_requested`, `pod.deleted`, `pod.exec_opened`, `pod.exec_closed`, `pod.admin_access`, `pod.orphaned`.
   - Events gain a `podId` column and filter. A `user` sees only events of their own pods.
 
