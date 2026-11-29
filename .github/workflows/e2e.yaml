@@ -1,6 +1,8 @@
 # End-to-end test on kind (spec 09 §12 T25, doc 11 §6): builds every image and
 # hubctl from the main branch of each repo, runs `make demo` (dev-up, e2e,
-# dev-down, as separate steps) and uploads the hub, agent and gateway logs when it fails.
+# dev-down, as separate steps) with the LiteLLM add-on on, then e2e once more
+# with it off (spec 12, ADR 0004), and uploads the hub, agent, gateway and
+# LiteLLM logs when it fails.
 # Images are built and loaded locally only; nothing is pushed anywhere.
 #
 # Triggers: pushes to main and pull requests here; a nightly run and manual
@@ -97,9 +99,20 @@ jobs:
           # Belt and braces: the password is never printed, but mask it anyway.
           echo "::add-mask::$(head -n1 .dev/admin-password)"
 
-      - name: make e2e
+      # With the LiteLLM add-on on (dev-up's default): MVP-1 plus the token
+      # metering checks of spec 12 §7.1.
+      - name: make e2e (LiteLLM add-on on)
         working-directory: gpucloud-platform
         run: make e2e
+
+      # The same test in MVP-1 mode, to prove that turning the add-on off
+      # changes nothing (ADR 0004). Cheap: dev-up reuses the images and the
+      # kind cluster and only recreates the containers, without LiteLLM.
+      - name: make e2e (LiteLLM add-on off)
+        working-directory: gpucloud-platform
+        run: |
+          DEV_LITELLM=0 SKIP_BUILD=1 make dev-up
+          make e2e
 
       - name: Collect logs
         if: failure()

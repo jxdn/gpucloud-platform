@@ -63,7 +63,7 @@ cd gpucloud-platform
 make demo                               # dev-up, the e2e test, dev-down: ends with "MVP-1 DEMO PASSED"
 ```
 
-`make demo` builds every image and `hubctl` from the repos next to it, creates a kind cluster `edge-1`, starts the
+`make demo` builds every image and `hubctl` from the repos next to it, creates a kind cluster `dev-edge-1`, starts the
 gateway, hub and portal, connects the cluster, deploys a mock model, calls it through the hub (plain and streaming),
 runs kubectl through the hub, checks the viewer, operator and admin roles, and removes everything again. The first run
 takes 5 to 10 minutes (image builds and the kind node image); later runs about 2.5 minutes.
@@ -91,23 +91,24 @@ hubctl and kubectl through the hub:
 
 ```bash
 bin/hubctl login --hub https://localhost:8443 --ca-file .dev/ca.pem --username admin --password-stdin < .dev/admin-password
-bin/hubctl inference deploy echo --cluster edge-1 --runtime mock --model test --wait
-bin/hubctl kubectl edge-1 -- get pods
+bin/hubctl inference deploy echo --cluster dev-edge-1 --runtime mock --model test --wait
+bin/hubctl kubectl dev-edge-1 -- get pods
 ```
 
 | Command | Does |
 |---|---|
-| `make dev-up` | kind cluster `edge-1` + gateway + hub + portal. Re-running keeps the cluster, data and CA |
-| `make e2e` | the acceptance test against a running dev-up (`scripts/e2e.sh`), about 2.5 minutes |
+| `make dev-up` | kind cluster `dev-edge-1` + gateway + hub + portal + the LiteLLM metering add-on. Re-running keeps the cluster, data and CA |
+| `make e2e` | the acceptance test against a running dev-up (`scripts/e2e.sh`), with the token metering checks when the add-on is on |
 | `make e2e-llamacpp` | the same flow with llama.cpp and a real model on CPU (first run up to 15 minutes; not in CI) |
-| `make dev-down` | removes it all. `PURGE=1` also forgets the dev CA and the admin password |
+| `make dev-down` | removes it all. `PURGE=1` also forgets the dev CA, the admin password and the add-on's secrets |
 | `make demo` | dev-up, e2e, dev-down. `KEEP=1` keeps it running |
 | `make trust-ca` | trusts the dev CA in your macOS keychain (asks for your password) |
 
 Options for `make dev-up`: `BUILD_REF=HEAD` builds from each repo's last commit instead of the working tree;
-`SKIP_BUILD=1` reuses the images you already have. Generated secrets (admin password, kubeconfig, logins) live in
+`SKIP_BUILD=1` reuses the images you already have; `DEV_LITELLM=0` leaves out the LiteLLM add-on, so the hub runs as
+in MVP-1 without token metering (ADR 0004). Generated secrets (admin password, add-on keys, kubeconfig, logins) live in
 `.dev/`, which is gitignored and private to you (mode 0600). The kind cluster's own kubeconfig is
-`.dev/kind-edge-1.kubeconfig`; your `~/.kube/config` is not changed.
+`.dev/kind-dev-edge-1.kubeconfig`; your `~/.kube/config` is not changed.
 
 ### How the dev environment fits together
 

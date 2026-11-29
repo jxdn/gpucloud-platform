@@ -3,7 +3,8 @@
 # T24): runtime llamacpp with the catalog's default model hint, through the
 # gateway, against a running `make dev-up`. The first run pulls the llama.cpp
 # image and downloads the model from Hugging Face, so it may take up to
-# 15 minutes. Not part of CI or `make demo`.
+# 15 minutes. Not part of CI or `make demo`. With the LiteLLM add-on on, it
+# also checks token metering with the model's own token counts (spec 12 §7.1).
 set -euo pipefail
 umask 077
 
@@ -49,6 +50,23 @@ URL=$(endpoint_json "$NAME" | jq -r .url)
 log "  Ready at $URL"
 ok_step
 
+# Token metering (spec 12 §7.1) with a real model, before any other call to
+# it, so the usage API must show exactly these calls. Skipped like in e2e.sh.
+step "token metering: the LiteLLM add-on counts the real model's tokens"
+if metering_enabled; then
+	METERING=checked
+	EP_ID=$(endpoint_json "$NAME" | jq -r .id)
+	metering_wait_model "$EP_ID"
+	e2e_metering_calls "$URL" "$NAME" "$(auth_header admin)" reported
+	q="endpointId=$EP_ID&groupBy=user"
+	usage_wait "$(auth_header admin)" "$q" "[.rows[] | select(.username == \"local:admin\")][0].requests == $MET_REQUESTS"
+	e2e_metering_check_user "$(auth_header admin)" "$q" local:admin "$MET_REQUESTS" 0
+else
+	METERING="skipped: $METERING_SKIP"
+	log "  $METERING"
+fi
+ok_step
+
 step "/models, chat completion and streaming through the gateway"
 check_inference "$URL" "$NAME" "$(auth_header admin)"
 ok_step
@@ -58,9 +76,15 @@ as admin kubectl "$CLUSTER_NAME" -- -n hub-workloads logs "deploy/inf-$NAME" --t
 ok_step
 
 step "delete $NAME: gone from the API and the cluster"
-as admin inference delete "$CLUSTER_NAME/$NAME" >/dev/null || fail "delete failed"
-wait_until 120 "$NAME to disappear" endpoint_gone "$NAME" || fail "$NAME still present"
+if [[ "$METERING" == checked ]]; then
+	# Also: its LiteLLM model goes and its usage history stays.
+	e2e_metering_delete "$NAME" "$EP_ID" "$(auth_header admin)"
+else
+	as admin inference delete "$CLUSTER_NAME/$NAME" >/dev/null || fail "delete failed"
+	wait_until 120 "$NAME to disappear" endpoint_gone "$NAME" || fail "$NAME still present"
+fi
 ok_step
 
 log "total $((SECONDS - SCRIPT_START))s"
+log "token metering: $METERING"
 printf '\n%sLLAMACPP E2E PASSED%s\n' "$C_OK" "$C_OFF"

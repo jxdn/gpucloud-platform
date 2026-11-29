@@ -11,11 +11,11 @@ WORKSPACE_DIR=$(cd "$PLATFORM_DIR/.." && pwd)
 DEV_DIR="$PLATFORM_DIR/.dev"
 CA_FILE="$DEV_DIR/ca.pem"
 ADMIN_PASSWORD_FILE="$DEV_DIR/admin-password"
-KUBECONFIG_FILE="$DEV_DIR/kind-edge-1.kubeconfig"
+KUBECONFIG_FILE="$DEV_DIR/kind-dev-edge-1.kubeconfig"
 HUBCTL="$PLATFORM_DIR/bin/hubctl"
 
-CLUSTER_NAME=edge-1
-KUBE_CONTEXT=kind-edge-1
+CLUSTER_NAME=dev-edge-1
+KUBE_CONTEXT=kind-dev-edge-1
 DOCKER_NETWORK=kind
 GATEWAY_PORT=8443
 HUB_PUBLIC_URL="https://localhost:$GATEWAY_PORT"
@@ -35,6 +35,19 @@ HUB_CONTAINER=hub
 PORTAL_CONTAINER=portal
 GATEWAY_VOLUME=gateway-data
 HUB_VOLUME=hub-data
+
+# The LiteLLM token-metering add-on (spec 12, ADR 0004), on Docker network
+# "kind" too: on unless DEV_LITELLM=0, which runs the hub as in MVP-1 (no
+# LiteLLM, no metering). Its secrets are generated once: LiteLLM's (master and
+# salt key, database password) in litellm.env, the hub's (key-derivation
+# secret, upstream key) in hub-litellm.env.
+DEV_LITELLM=${DEV_LITELLM:-1}
+LITELLM_CONTAINER=litellm
+LITELLM_DB_CONTAINER=litellm-db
+LITELLM_DB_VOLUME=litellm-db-data
+LITELLM_URL="http://$LITELLM_CONTAINER:4000"
+LITELLM_ENV_FILE="$DEV_DIR/litellm.env"
+HUB_LITELLM_ENV_FILE="$DEV_DIR/hub-litellm.env"
 
 # shellcheck source=versions.env
 source "$PLATFORM_DIR/versions.env"

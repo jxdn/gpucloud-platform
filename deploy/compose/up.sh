@@ -52,14 +52,6 @@ if [[ ",${COMPOSE_PROFILES:-}," == *",litellm,"* ]]; then
 		exit 1
 	}
 	unset master_key db_password
-	# OpenSSL in the LiteLLM image dies with SIGILL on some ARM CPUs that
-	# advertise features the VM doesn't allow (seen: Apple M4 under colima).
-	# If so, skip its CPU feature probe there; other machines are unchanged.
-	if ! grep -q '^OPENSSL_armcap=' .env.litellm &&
-		! docker compose run --rm --no-deps -T --entrypoint openssl litellm version >/dev/null 2>&1; then
-		printf '# Added by up.sh: OpenSSL in the LiteLLM image crashed on this CPU without it.\nOPENSSL_armcap=0\n' >>.env.litellm
-		echo "LiteLLM: OpenSSL crashed on this CPU; set OPENSSL_armcap=0 in .env.litellm to work around it."
-	fi
 fi
 
 docker compose up -d gateway

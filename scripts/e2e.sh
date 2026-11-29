@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # e2e.sh: the MVP-1 acceptance test (spec 09 §11.4, doc 11 §2.5 HTTPS checks,
-# doc 10 AUTH-11 role checks) against a running `make dev-up`.
+# doc 10 AUTH-11 role checks) against a running `make dev-up`, plus the token
+# metering checks of spec 12 §7.1 when the LiteLLM add-on is on (steps M0-M7).
 #
 # Everything goes through the gateway on https://localhost:8443 and trusts only
 # the dev CA (.dev/ca.pem); nothing disables certificate checks. Logins are
@@ -246,6 +247,93 @@ expect_fail "[Ff]orbidden.*User \"hub:local:$OPERATOR\"" as "$OPERATOR" kubectl 
 expect_fail "[Ff]orbidden.*User \"hub:local:$OPERATOR\"" as "$OPERATOR" kubectl "$CLUSTER_NAME" -- get pods -A
 ok_step
 
+# --- Token metering: the LiteLLM add-on (spec 12 §7.1) -----------------------
+# Skipped, with the reason, while the hub has no system status (the hub side
+# of spec 12 isn't in the image) or the add-on is off (DEV_LITELLM=0): the
+# rest of this test is then the unchanged MVP-1 acceptance test.
+step "M0. token metering: is the LiteLLM add-on on?"
+if metering_enabled; then
+	METERING=checked
+	log "  on: running the metering checks"
+else
+	METERING="skipped: $METERING_SKIP"
+	log "  metering checks $METERING"
+fi
+ok_step
+
+if [[ "$METERING" == checked ]]; then
+	step "M1. deploy meter (mock); the hub creates its LiteLLM model"
+	as admin inference deploy meter --cluster "$CLUSTER_NAME" --runtime mock --model test --wait --timeout 3m >/dev/null ||
+		fail "meter did not become Ready"
+	METER_ID=$(endpoint_json meter | jq -r .id)
+	METER_URL=$(endpoint_json meter | jq -r .url)
+	metering_wait_model "$METER_ID"
+	log "  $METER_ID is a LiteLLM model"
+	ok_step
+
+	step "M2. as admin: 3 non-stream and 2 streamed calls; a usage chunk only when asked"
+	e2e_metering_calls "$METER_URL" meter "$ADMIN_HDR" exact
+	ok_step
+
+	step "M3. as viewer: one call that works and one the model server refuses"
+	VIEWER_HDR=$(auth_header "$VIEWER")
+	body=$(jq -nc '{model: "meter", messages: [{role: "user", content: "hello there"}]}')
+	hcurl -f -o /dev/null -H @"$VIEWER_HDR" -H 'Content-Type: application/json' -d "$body" "$METER_URL/chat/completions" ||
+		fail "the viewer's call failed"
+	# No user message: the mock model server answers 400.
+	body=$(jq -nc '{model: "meter", messages: [{role: "system", content: "no user message"}]}')
+	code=$(hcurl -o "$E2E_DIR/bad-call.out" -w '%{http_code}' -H @"$VIEWER_HDR" -H 'Content-Type: application/json' -d "$body" \
+		"$METER_URL/chat/completions")
+	[[ "$code" == 400 ]] || fail "expected 400 for a call without a user message, got $code: $(head -c 300 "$E2E_DIR/bad-call.out")"
+	ok_step
+
+	step "M4. usage API: the admin's calls with the mock's token counts; the viewer's with 1 error"
+	q="endpointId=$METER_ID&groupBy=user"
+	usage_wait "$ADMIN_HDR" "$q" "([.rows[] | select(.username == \"local:admin\")][0].requests == $MET_REQUESTS) and ([.rows[] | select(.username == \"local:$VIEWER\")][0].requests == 2)"
+	e2e_metering_check_user "$ADMIN_HDR" "$q" local:admin "$MET_REQUESTS" 0
+	usage=$(usage_get "$ADMIN_HDR" "$q")
+	VIEWER_ROW=$(jq -c --arg u "local:$VIEWER" '[.rows[] | select(.username == $u)][0]' <<<"$usage")
+	[[ "$(jq -r .errors <<<"$VIEWER_ROW")" == 1 ]] || fail "the viewer's row should show 1 error: $VIEWER_ROW"
+	jq -e --argjson n $((MET_REQUESTS + 2)) '.totals.requests == $n' <<<"$usage" >/dev/null || fail "totals: $(jq -c .totals <<<"$usage")"
+	ADMIN_ID=$(jq -r '[.rows[] | select(.username == "local:admin")][0].userId' <<<"$usage")
+	VIEWER_ID=$(jq -r .userId <<<"$VIEWER_ROW")
+	log "  $VIEWER: 2 requests, 1 error"
+	ok_step
+
+	step "M5. a viewer sees only their own usage; another user's is 403"
+	usage=$(usage_get "$VIEWER_HDR" "groupBy=user") || fail "the viewer's usage query failed"
+	jq -e --arg v "$VIEWER_ID" '(.rows | length) >= 1 and all(.rows[]; .userId == $v) and .totals.requests == 2' <<<"$usage" >/dev/null ||
+		fail "the viewer sees more than their own usage: ${usage:0:600}"
+	code=$(hcurl -o /dev/null -w '%{http_code}' -H @"$VIEWER_HDR" "$HUB_PUBLIC_URL/api/v1/usage?userId=$ADMIN_ID")
+	[[ "$code" == 403 ]] || fail "the viewer asking for the admin's usage got $code"
+	code=$(hcurl -o /dev/null -w '%{http_code}' -H @"$VIEWER_HDR" "$HUB_PUBLIC_URL/api/v1/usage/export.csv?userId=$ADMIN_ID")
+	[[ "$code" == 403 ]] || fail "the viewer asking for the admin's CSV got $code"
+	hcurl -f -o "$E2E_DIR/usage.csv" -H @"$ADMIN_HDR" "$HUB_PUBLIC_URL/api/v1/usage/export.csv?$q" || fail "CSV export failed"
+	(($(wc -l <"$E2E_DIR/usage.csv") >= 3)) || fail "the CSV should have a header and 2 rows: $(head -c 400 "$E2E_DIR/usage.csv")"
+	if "$HUBCTL" usage --help >/dev/null 2>&1; then
+		out=$(as admin -o json usage --endpoint "$METER_ID" --by user) || fail "hubctl usage failed: $out"
+		jq -e --argjson n $((MET_REQUESTS + 2)) '.totals.requests == $n' <<<"$out" >/dev/null || fail "hubctl usage: ${out:0:400}"
+		log "  hubctl usage agrees"
+	else
+		log "  hubctl has no usage command yet: skipped that check"
+	fi
+	ok_step
+
+	step "M6. hub restart: the usage numbers are unchanged"
+	before=$(usage_counters "$ADMIN_HDR" "$q") || fail "usage query failed"
+	docker restart "$HUB_CONTAINER" >/dev/null
+	wait_until 60 "hub /readyz after the restart" hcurl -f "$HUB_PUBLIC_URL/readyz" || fail "hub not ready after the restart"
+	same_usage() { [[ "$(usage_counters "$ADMIN_HDR" "$q")" == "$before" ]]; }
+	wait_until "$METERING_WAIT" "the same usage after the restart" same_usage ||
+		fail "usage changed: before $before, after $(usage_counters "$ADMIN_HDR" "$q")"
+	e2e_wait_connected 90
+	ok_step
+
+	step "M7. delete meter: its LiteLLM model goes, its usage history stays"
+	e2e_metering_delete meter "$METER_ID" "$ADMIN_HDR"
+	ok_step
+fi
+
 # --- 12. Agent restart -------------------------------------------------------
 step "12. agent restart: reconnects, endpoint stays Ready"
 old_pods=$(kc -n hub-system get pods -o name | sort)
@@ -288,4 +376,5 @@ wait_until 60 "gpu-fail to disappear" endpoint_gone gpu-fail || fail "gpu-fail s
 ok_step
 
 log "total $((SECONDS - SCRIPT_START))s"
+log "token metering: $METERING"
 printf '\n%sMVP-1 DEMO PASSED%s\n' "$C_OK" "$C_OFF"

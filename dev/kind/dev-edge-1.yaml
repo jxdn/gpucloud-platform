@@ -1,10 +1,10 @@
 # kind cluster for local dev and e2e (spec 09 T24, doc 11 §3: dev/kind/).
-# scripts/dev-up.sh creates it as "edge-1" (kubectl context kind-edge-1) with
+# scripts/dev-up.sh creates it as "dev-edge-1" (kubectl context kind-dev-edge-1) with
 # the node image pinned in versions.env (KIND_NODE_IMAGE, ADR 0002). The node
 # joins Docker network "kind" together with the gateway, hub and portal
 # containers, so the agent reaches the hub at https://gateway:8443.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
-name: edge-1
+name: dev-edge-1
 nodes:
   - role: control-plane

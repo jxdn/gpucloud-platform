@@ -272,7 +272,7 @@ Original single-repo structure (files may be split further if they grow past abo
 │   ├── docker/hub.Dockerfile
 │   ├── docker/agent.Dockerfile
 │   ├── docker/mockllm.Dockerfile
-│   └── kind/edge-1.yaml
+│   └── kind/dev-edge-1.yaml
 ├── scripts/
 │   ├── dev-up.sh
 │   ├── dev-down.sh
@@ -835,7 +835,7 @@ Global flag `--hub` (env `HUB_URL`, default `https://localhost:8443`), **[TLS]**
 | `make lint` | golangci-lint |
 | `make images` | Build `hub:dev`, `hub-agent:dev`, `hub-mockllm:dev` |
 | `make run-hub` | Run hub locally: `HUB_DATA_DIR=./.dev/data`, shell bin dir `./.dev/shell-bin`, mock runtime enabled |
-| `make dev-up` | `scripts/dev-up.sh`: create kind cluster `edge-1` (if missing), build images, `kind load` agent + mockllm into `edge-1`, run hub container: `docker run -d --name hub --network kind -p 127.0.0.1:8080:8080 -e HUB_PUBLIC_URL=http://localhost:8080 -e HUB_AGENT_URL=http://hub:8080 -e HUB_AGENT_IMAGE=hub-agent:dev -e HUB_MOCK_IMAGE=hub-mockllm:dev -e HUB_ENABLE_MOCK_RUNTIME=true -e HUB_BOOTSTRAP_ADMIN_PASSWORD=<generated, saved in .dev/admin-password> -v hub-data:/data hub:dev` |
+| `make dev-up` | `scripts/dev-up.sh`: create kind cluster `dev-edge-1` (if missing), build images, `kind load` agent + mockllm into `dev-edge-1`, run hub container: `docker run -d --name hub --network kind -p 127.0.0.1:8080:8080 -e HUB_PUBLIC_URL=http://localhost:8080 -e HUB_AGENT_URL=http://hub:8080 -e HUB_AGENT_IMAGE=hub-agent:dev -e HUB_MOCK_IMAGE=hub-mockllm:dev -e HUB_ENABLE_MOCK_RUNTIME=true -e HUB_BOOTSTRAP_ADMIN_PASSWORD=<generated, saved in .dev/admin-password> -v hub-data:/data hub:dev` |
 | `make dev-down` | Remove the hub container, volume and kind cluster |
 | `make demo` | `dev-up`, then `scripts/e2e.sh`, then `dev-down` (keep with `KEEP=1`) |
 | `make demo-ldap` | **[AUTH]** Same, plus `scripts/e2e-ldap.sh` against an OpenLDAP container (doc 10 AUTH-11) |
@@ -851,18 +851,18 @@ Written in bash with `set -euo pipefail`, using `curl` + `jq` + `./bin/hubctl`. 
 
 1. Wait for hub `/readyz` (60 s).
 1a. **[AUTH]** `hubctl login --username admin --password-stdin < .dev/admin-password` (no forced password change, because the password came from `HUB_BOOTSTRAP_ADMIN_PASSWORD`). The auth checks from doc 10 AUTH-11 (anonymous 401, viewer/operator permissions, `/ep` with and without a token, web shell role check) run after step 8.
-2. `hubctl cluster add edge-1`, capture the install URL. **[TLS]** `curl -fsSL --cacert .dev/ca.pem "$INSTALL_URL" | kubectl --context kind-edge-1 apply -f -`. All other `curl` calls in this script also use `--cacert .dev/ca.pem`, and the doc 11 §2.5 HTTPS checks run after step 3.
+2. `hubctl cluster add dev-edge-1`, capture the install URL. **[TLS]** `curl -fsSL --cacert .dev/ca.pem "$INSTALL_URL" | kubectl --context kind-dev-edge-1 apply -f -`. All other `curl` calls in this script also use `--cacert .dev/ca.pem`, and the doc 11 §2.5 HTTPS checks run after step 3.
 3. Poll until `status == Connected` (90 s). Assert `nodeCount >= 1` and `kubernetesVersion` non-empty.
-4. `hubctl kubectl edge-1 -- get nodes`: exit 0 and the output contains `edge-1-control-plane`.
-5. `hubctl inference deploy echo --cluster edge-1 --runtime mock --model test --wait` (timeout 3 min) → phase Ready.
+4. `hubctl kubectl dev-edge-1 -- get nodes`: exit 0 and the output contains `dev-edge-1-control-plane`.
+5. `hubctl inference deploy echo --cluster dev-edge-1 --runtime mock --model test --wait` (timeout 3 min) → phase Ready.
 6. `curl -sf -H "Authorization: Bearer $HUB_TOKEN" $URL/models` → JSON contains `echo`. (Steps 7–8 send the same header.)
 7. `curl -sf $URL/chat/completions` (non-stream) → `.choices[0].message.content` non-empty.
 8. Streaming: `curl -sN ... "stream":true` → at least 3 `data:` lines and a final `data: [DONE]`.
-9. `kubectl` through the hub: `hubctl kubectl edge-1 -- -n hub-workloads logs deploy/inf-echo --tail=5`: exit 0.
-10. `exec` through the hub: `hubctl kubectl edge-1 -- -n hub-workloads exec deploy/inf-echo -- /mockllm --version`: exit 0. (Distroless has no shell, so the mock binary must support `--version`.)
+9. `kubectl` through the hub: `hubctl kubectl dev-edge-1 -- -n hub-workloads logs deploy/inf-echo --tail=5`: exit 0.
+10. `exec` through the hub: `hubctl kubectl dev-edge-1 -- -n hub-workloads exec deploy/inf-echo -- /mockllm --version`: exit 0. (Distroless has no shell, so the mock binary must support `--version`.)
 11. Web shell smoke test: a small Go test helper or `websocat` connects to `/api/v1/clusters/<id>/shell` as the admin (session cookie + matching `Origin`), sends `kubectl get ns\r`, and expects `hub-workloads` in the output within 10 s.
-12. Disconnect test: `kubectl --context kind-edge-1 -n hub-system rollout restart deploy/hub-agent`, then assert the status becomes Connected again within 60 s and the endpoint is still Ready.
-13. `hubctl inference delete edge-1/echo`: within 60 s the endpoint disappears from the list and `inf-echo` is gone from the cluster.
+12. Disconnect test: `kubectl --context kind-dev-edge-1 -n hub-system rollout restart deploy/hub-agent`, then assert the status becomes Connected again within 60 s and the endpoint is still Ready.
+13. `hubctl inference delete dev-edge-1/echo`: within 60 s the endpoint disappears from the list and `inf-echo` is gone from the cluster.
 14. Failure-reporting test: deploy `vllm` with `--gpus 1` on kind (kind has no GPUs), assert phase `Failed` with a message containing `Unschedulable` within 4 min, then delete it. This proves failures reach the user without needing to pull the large vLLM image.
 15. Print `MVP-1 DEMO PASSED`.
 
@@ -1006,7 +1006,7 @@ Each task: **Goal** · **Files** · **Details** · **Accept** (must pass before 
 - Accept: `make images` works for amd64 and arm64 (buildx). Images run locally (`docker run hub:dev` serves the portal).
 
 **T24: Dev scripts + e2e**
-- Files: `scripts/dev-up.sh`, `dev-down.sh`, `e2e.sh` (§11.4), `e2e-llamacpp.sh` (same flow with runtime `llamacpp` and the default model hint, timeout 15 min, not in CI), `deploy/kind/edge-1.yaml`.
+- Files: `scripts/dev-up.sh`, `dev-down.sh`, `e2e.sh` (§11.4), `e2e-llamacpp.sh` (same flow with runtime `llamacpp` and the default model hint, timeout 15 min, not in CI), `deploy/kind/dev-edge-1.yaml`.
 - Accept: `make demo` passes locally twice in a row (idempotent dev-up/down).
 
 **T25: CI e2e + docs**

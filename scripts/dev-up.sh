@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # dev-up.sh: the local dev environment (spec 09 §11.3, doc 11 §2.5 and §4).
 #
-#   kind cluster edge-1 ──┐
+#   kind cluster dev-edge-1 ──┐
 #   gateway (Caddy, internal CA, https://localhost:8443) ──> hub:8080, portal:80
+#   hub ──> litellm:4000 (metered /ep calls) ──> hub:8081 ──> agent tunnel
 #   all on Docker network "kind"; the agent dials https://gateway:8443
 #
 # Idempotent: re-running keeps the kind cluster, the hub's data and the dev CA,
@@ -14,6 +15,8 @@
 # tree, so uncommitted work in progress is left out. SKIP_BUILD=1 reuses the
 # images already in the local Docker daemon. DEV_AGENT_URL and
 # DEV_GATEWAY_NAMES: see scripts/lib/common.sh and the README troubleshooting.
+# DEV_LITELLM=0 leaves out the LiteLLM metering add-on (containers litellm and
+# litellm-db), so the hub runs as in MVP-1; the add-on's data volume is kept.
 set -euo pipefail
 umask 077
 
@@ -104,7 +107,7 @@ if kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; then
 	ok "kind cluster $CLUSTER_NAME already exists"
 else
 	log "creating kind cluster $CLUSTER_NAME ($KIND_NODE_IMAGE) ..."
-	kind create cluster --config "$PLATFORM_DIR/dev/kind/edge-1.yaml" --name "$CLUSTER_NAME" \
+	kind create cluster --config "$PLATFORM_DIR/dev/kind/dev-edge-1.yaml" --name "$CLUSTER_NAME" \
 		--image "$KIND_NODE_IMAGE" --kubeconfig "$KUBECONFIG_FILE" --wait 180s >"$DEV_DIR/kind-create.log" 2>&1 ||
 		die "kind create cluster failed, see $DEV_DIR/kind-create.log"
 	ok "kind cluster $CLUSTER_NAME created"
@@ -114,9 +117,63 @@ kind load docker-image --name "$CLUSTER_NAME" "$AGENT_IMAGE" "$MOCKLLM_IMAGE" >"
 	die "kind load failed, see $DEV_DIR/kind-load.log"
 ok "loaded $AGENT_IMAGE and $MOCKLLM_IMAGE into $CLUSTER_NAME"
 
-# 3. Gateway (Caddy, internal CA). Files go in with docker cp, not bind
+# 3. Every container is recreated from the current images; volumes are kept.
+docker rm -f "$GATEWAY_CONTAINER" "$HUB_CONTAINER" "$PORTAL_CONTAINER" \
+	"$LITELLM_CONTAINER" "$LITELLM_DB_CONTAINER" >/dev/null 2>&1 || true
+
+# 3a. The LiteLLM add-on (spec 12, ADR 0004): Postgres, then LiteLLM, started
+# first because LiteLLM takes longest to come up (step 6 waits for it). Same
+# secrets as deploy/compose/up.sh, generated once into .dev (0600). A database
+# volume without its secrets file is reset: Postgres sets its password only
+# when it creates the volume, and LITELLM_SALT_KEY encrypts what it stores.
+if [[ "$DEV_LITELLM" == 1 ]]; then
+	if [[ ! -s "$LITELLM_ENV_FILE" ]]; then
+		if docker volume inspect "$LITELLM_DB_VOLUME" >/dev/null 2>&1; then
+			log "no $LITELLM_ENV_FILE for the existing LiteLLM data: resetting volume $LITELLM_DB_VOLUME"
+			docker volume rm "$LITELLM_DB_VOLUME" >/dev/null
+		fi
+		db_password=$(openssl rand -hex 24)
+		{
+			printf 'LITELLM_MASTER_KEY=sk-%s\n' "$(openssl rand -hex 24)"
+			printf 'LITELLM_SALT_KEY=sk-%s\n' "$(openssl rand -hex 24)"
+			printf 'POSTGRES_PASSWORD=%s\n' "$db_password"
+			printf 'DATABASE_URL=postgresql://litellm:%s@%s:5432/litellm\n' "$db_password" "$LITELLM_DB_CONTAINER"
+		} >"$LITELLM_ENV_FILE"
+		unset db_password
+	fi
+	if [[ ! -s "$HUB_LITELLM_ENV_FILE" ]]; then
+		{
+			printf 'HUB_LITELLM_KEY_SECRET=%s\n' "$(openssl rand -hex 32)"
+			printf 'HUB_UPSTREAM_KEY=%s\n' "$(openssl rand -hex 32)"
+		} >"$HUB_LITELLM_ENV_FILE"
+	fi
+	chmod 0600 "$LITELLM_ENV_FILE" "$HUB_LITELLM_ENV_FILE"
+
+	docker volume create "$LITELLM_DB_VOLUME" >/dev/null
+	docker run -d --name "$LITELLM_DB_CONTAINER" --network "$DOCKER_NETWORK" \
+		-v "$LITELLM_DB_VOLUME:/var/lib/postgresql/data" \
+		--env-file "$LITELLM_ENV_FILE" -e POSTGRES_USER=litellm -e POSTGRES_DB=litellm \
+		--cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETGID --cap-add SETUID \
+		"$POSTGRES_IMAGE" >/dev/null
+	# Over TCP: while it initialises a new volume, Postgres runs a temporary
+	# server on its Unix socket only, then restarts.
+	wait_until 90 "the LiteLLM database" docker exec "$LITELLM_DB_CONTAINER" pg_isready -h 127.0.0.1 -U litellm -d litellm ||
+		{ docker logs --tail 50 "$LITELLM_DB_CONTAINER" >&2; exit 1; }
+	# OPENSSL_armcap=0: OpenSSL in this image dies with SIGILL on some ARM CPUs
+	# (Apple Silicon under colima) while probing CPU features (as in compose).
+	docker run -d --name "$LITELLM_CONTAINER" --network "$DOCKER_NETWORK" \
+		--env-file "$LITELLM_ENV_FILE" -e STORE_MODEL_IN_DB=True -e OPENSSL_armcap=0 \
+		--health-cmd "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/liveliness', timeout=4)\"" \
+		--health-interval 5s --health-timeout 5s --health-retries 5 --health-start-period 240s \
+		--cap-drop ALL \
+		"$LITELLM_IMAGE" --port 4000 >/dev/null
+	ok "LiteLLM add-on starting on $LITELLM_URL (internal only)"
+else
+	log "DEV_LITELLM=0: no LiteLLM add-on, the hub runs as in MVP-1 (volume $LITELLM_DB_VOLUME kept)"
+fi
+
+# 3b. Gateway (Caddy, internal CA). Files go in with docker cp, not bind
 # mounts, so this works with any Docker host (colima, Docker Desktop, CI).
-docker rm -f "$GATEWAY_CONTAINER" "$HUB_CONTAINER" "$PORTAL_CONTAINER" >/dev/null 2>&1 || true
 docker volume create "$GATEWAY_VOLUME" >/dev/null
 docker create --name "$GATEWAY_CONTAINER" --network "$DOCKER_NETWORK" \
 	-p "127.0.0.1:$GATEWAY_PORT:$GATEWAY_PORT" \
@@ -147,6 +204,17 @@ fi
 chmod 0600 "$ADMIN_PASSWORD_FILE"
 hub_env="$DEV_DIR/hub.env"
 printf 'HUB_BOOTSTRAP_ADMIN_PASSWORD=%s\n' "$(head -n1 "$ADMIN_PASSWORD_FILE")" >"$hub_env"
+# The add-on's hub settings (spec 12 §3.1): none at all with DEV_LITELLM=0.
+# LiteLLM calls the model servers back through the hub's internal listener,
+# by the hub container's name.
+if [[ "$DEV_LITELLM" == 1 ]]; then
+	{
+		printf 'HUB_LITELLM_URL=%s\n' "$LITELLM_URL"
+		printf 'HUB_LITELLM_MASTER_KEY=%s\n' "$(sed -n 's/^LITELLM_MASTER_KEY=//p' "$LITELLM_ENV_FILE")"
+		cat "$HUB_LITELLM_ENV_FILE"
+		printf 'HUB_UPSTREAM_URL=http://%s:8081\n' "$HUB_CONTAINER"
+	} >>"$hub_env"
+fi
 chmod 0600 "$hub_env"
 
 # The gateway is the only proxy whose X-Forwarded-For the hub believes: its
@@ -196,6 +264,12 @@ wait_until 60 "hub /readyz through the gateway" hcurl -f "$HUB_PUBLIC_URL/readyz
 wait_until 30 "the portal through the gateway" hcurl -f -o /dev/null "$HUB_PUBLIC_URL/" ||
 	{ docker logs --tail 50 "$PORTAL_CONTAINER" >&2; exit 1; }
 ok "hub and portal are up behind the gateway"
+if [[ "$DEV_LITELLM" == 1 ]]; then
+	litellm_healthy() { [[ "$(docker inspect -f '{{.State.Health.Status}}' "$LITELLM_CONTAINER")" == healthy ]]; }
+	wait_until 240 "LiteLLM to be healthy" litellm_healthy ||
+		{ docker logs --tail 50 "$LITELLM_CONTAINER" >&2; exit 1; }
+	ok "LiteLLM add-on healthy (token metering on; DEV_LITELLM=0 turns it off)"
+fi
 
 # Settings for hubctl, kubectl and the e2e scripts: source .dev/env.
 cat >"$DEV_DIR/env" <<EOF
@@ -211,6 +285,7 @@ Dev environment is up in $((SECONDS - SCRIPT_START))s.
   Portal:   $HUB_PUBLIC_URL   (user admin, password in .dev/admin-password)
             The browser warns about the dev CA until you run 'make trust-ca' (asks for your password).
   hubctl:   bin/hubctl login --hub $HUB_PUBLIC_URL --ca-file .dev/ca.pem --username admin --password-stdin < .dev/admin-password
-  kind:     kubectl --kubeconfig .dev/kind-edge-1.kubeconfig --context $KUBE_CONTEXT get nodes
+  kind:     kubectl --kubeconfig .dev/kind-dev-edge-1.kubeconfig --context $KUBE_CONTEXT get nodes
+  metering: $(if [[ "$DEV_LITELLM" == 1 ]]; then echo "LiteLLM add-on on (internal); DEV_LITELLM=0 make dev-up for MVP-1 mode"; else echo "off (DEV_LITELLM=0)"; fi)
   e2e:      make e2e        stop: make dev-down
 EOF

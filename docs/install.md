@@ -369,7 +369,7 @@ Finally remove the CA from the computers that trusted it, and local images if yo
 | llama.cpp endpoint `Deploying` for a long time | The first deploy downloads the image and the model (a few hundred MB each for the 0.5B example): about 5 minutes, up to 15 on a slow line. The phase message shows progress |
 | vLLM endpoint `Failed: Unschedulable` | No free `nvidia.com/gpu` on the cluster: install the GPU Operator or device plugin, or use llama.cpp on CPU |
 | HTTP 429 when signing in | 5 failed sign-ins per user per minute: wait a minute |
-| Installer: `LiteLLM is not healthy yet`, or model calls answer 503 `metering_unavailable` | `cd deploy/compose && docker compose logs litellm litellm-db`. Its first start sets up the database (about a minute). Exit code 132 (illegal instruction) means OpenSSL in the image crashed on this CPU (seen on Apple M4 under colima): `up.sh` then adds `OPENSSL_armcap=0` to `.env.litellm` by itself. To run without metering: `--no-litellm` |
+| Installer: `LiteLLM is not healthy yet`, or model calls answer 503 `metering_unavailable` | `cd deploy/compose && docker compose logs litellm litellm-db`. Its first start sets up the database (about a minute). Exit code 132 (illegal instruction, no log output) means OpenSSL in the image crashed on the CPU (seen on Apple Silicon under colima): compose sets `OPENSSL_armcap=0` on the litellm container for that; check it is still there if you edited `compose.yaml`. To run without metering: `--no-litellm` |
 | Web terminal shows 401 on every kubectl command | The hub reaches itself through the gateway (`HUB_INTERNAL_URL`, the hub URL); with a bare-IP host the hub machine must reach its own IP on the HTTPS port |
 
 ## Installer options

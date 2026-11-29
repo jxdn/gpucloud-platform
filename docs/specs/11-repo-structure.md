@@ -137,7 +137,7 @@ the VM's IP, defaults to `internal`, never regenerates the admin password and is
 
 #### e2e changes
 - All `curl` calls use `--cacert .dev/ca.pem`; `hubctl login` uses `--ca-file .dev/ca.pem`.
-- Install with `curl -fsSL --cacert .dev/ca.pem "$INSTALL_URL" | kubectl --context kind-edge-1 apply -f -`.
+- Install with `curl -fsSL --cacert .dev/ca.pem "$INSTALL_URL" | kubectl --context kind-dev-edge-1 apply -f -`.
 - New checks: `http://localhost:8443` is refused or redirected (no plain HTTP); the install Secret's `HUB_URL` starts with `https://`; the cluster connects (proving the agent trusted the CA over `wss://`).
 
 #### Hub reachable only through a SOCKS5 proxy
@@ -182,7 +182,7 @@ Paths are from doc 09 §4 (and doc 10 for auth). Within each repo keep the same 
 | `deploy/docker/hub.Dockerfile` | gpucloud-hub | `Dockerfile` |
 | `deploy/docker/agent.Dockerfile`, `mockllm.Dockerfile` | gpucloud-agent | `Dockerfile.agent`, `Dockerfile.mockllm` |
 | (new) portal Dockerfile + `Caddyfile` | gpucloud-portal | `Dockerfile`, `Caddyfile` |
-| `deploy/kind/edge-1.yaml`, `scripts/*` (dev-up, dev-down, e2e, e2e-llamacpp) | gpucloud-platform | `dev/kind/edge-1.yaml`, `scripts/` |
+| `deploy/kind/dev-edge-1.yaml`, `scripts/*` (dev-up, dev-down, e2e, e2e-llamacpp) | gpucloud-platform | `dev/kind/dev-edge-1.yaml`, `scripts/` |
 | `docs/adr/*` | gpucloud-platform | `docs/adr/` (shared ADRs). Repo-local ADRs only for repo-internal choices |
 | docs 09, 10, 11 | gpucloud-platform | `docs/specs/` |
 
@@ -202,7 +202,7 @@ gpucloud-platform/
 │   ├── compose/up.sh         # admin password once, CA export, docker compose up
 │   └── gateway/Caddyfile     # routing in §2.2; also used by dev-up (tls internal, §2.5)
 ├── dev/
-│   └── kind/edge-1.yaml
+│   └── kind/dev-edge-1.yaml
 ├── scripts/
 │   ├── workspace.sh          # clone missing sibling repos, write ../go.work
 │   ├── dev-up.sh, dev-down.sh

@@ -1,6 +1,6 @@
 # Helpers shared by e2e.sh and e2e-llamacpp.sh. Source after common.sh.
 # shellcheck shell=bash
-# shellcheck disable=SC2034 # BG_PID, CLUSTER_ID and ADMIN_LOGIN are read by the scripts that source this file
+# shellcheck disable=SC2034 # BG_PID, CLUSTER_ID, ADMIN_LOGIN and MET_* are read by the scripts that source this file
 
 E2E_DIR="$DEV_DIR/e2e"
 STEP_START=$SECONDS
@@ -243,4 +243,215 @@ e2e_on_exit() {
 	fi
 	e2e_logout_users
 	exit "$rc"
+}
+
+# ---------- Token metering: the LiteLLM add-on (spec 12 §7.1) ----------
+#
+# The checks run when the hub reports the add-on enabled. They are skipped,
+# with the reason in METERING_SKIP, while the hub has no GET
+# /api/v1/system/status (404: an image without the hub side of spec 12) or
+# reports the add-on off (dev-up with DEV_LITELLM=0, MVP-1 mode). A hub that
+# disagrees with what dev-up started is an error, so a broken switch can't
+# turn the checks off unnoticed. LiteLLM writes spend in batches (about 10 s
+# after a call), so usage is polled for up to E2E_METERING_WAIT seconds.
+
+METERING_WAIT=${E2E_METERING_WAIT:-30}
+METERING_SKIP=""
+
+metering_healthy() {
+	hcurl -f -H @"$(auth_header admin)" "$HUB_PUBLIC_URL/api/v1/system/status" | jq -e '.litellm.healthy == true' >/dev/null
+}
+
+# metering_enabled: 0 when the metering checks should run (see above).
+metering_enabled() {
+	local code running=false
+	running=$(docker container inspect -f '{{.State.Running}}' "$LITELLM_CONTAINER" 2>/dev/null || echo false)
+	code=$(hcurl -o "$E2E_DIR/status.json" -w '%{http_code}' -H @"$(auth_header admin)" "$HUB_PUBLIC_URL/api/v1/system/status") ||
+		fail "GET /api/v1/system/status failed"
+	case $code in
+	200) ;;
+	404)
+		METERING_SKIP="the hub has no GET /api/v1/system/status (the hub side of spec 12 is not in this image)"
+		return 1
+		;;
+	*) fail "GET /api/v1/system/status answered $code: $(head -c 300 "$E2E_DIR/status.json")" ;;
+	esac
+	if [[ "$(jq -r '.litellm.enabled' "$E2E_DIR/status.json")" != true ]]; then
+		[[ "$running" != true ]] || fail "container $LITELLM_CONTAINER runs, but the hub reports the add-on off: $(cat "$E2E_DIR/status.json")"
+		METERING_SKIP="the LiteLLM add-on is off (dev-up with DEV_LITELLM=0)"
+		return 1
+	fi
+	[[ "$running" == true ]] || fail "the hub reports the add-on on, but container $LITELLM_CONTAINER is not running"
+	wait_until 60 "the hub to report LiteLLM healthy" metering_healthy ||
+		fail "LiteLLM is not healthy: $(hcurl -H @"$(auth_header admin)" "$HUB_PUBLIC_URL/api/v1/system/status")"
+	return 0
+}
+
+# litellm_models prints the model names LiteLLM has (one per line), asked
+# from inside its container with its own master key, which never leaves it.
+# The hub names each model after its endpoint ID (spec 12 §3.2).
+litellm_models() {
+	docker exec "$LITELLM_CONTAINER" python3 -I -c '
+import json, os, urllib.error, urllib.request
+req = urllib.request.Request("http://127.0.0.1:4000/v1/models",
+    headers={"Authorization": "Bearer " + os.environ["LITELLM_MASTER_KEY"]})
+try:
+    data = json.load(urllib.request.urlopen(req, timeout=10)).get("data", [])
+except urllib.error.HTTPError as e:
+    if e.code == 500 and b"not loaded" in e.read():  # LiteLLM says so when it has no models
+        data = []
+    else:
+        raise
+for m in data:
+    print(m["id"])
+'
+}
+litellm_has_model() { litellm_models | grep -qx -- "$1"; }
+# litellm_lacks_model <name>: LiteLLM answered, without that model.
+litellm_lacks_model() {
+	local m
+	m=$(litellm_models) || return 1
+	! grep -qx -- "$1" <<<"$m"
+}
+
+# usage_get <header file> <query>: GET /api/v1/usage?<query> as that caller.
+usage_get() { hcurl -f -H @"$1" "$HUB_PUBLIC_URL/api/v1/usage?$2"; }
+
+# usage_counters <header file> <query>: the usage rows' counters and totals,
+# without names (which go once an endpoint or token is deleted).
+usage_counters() {
+	usage_get "$1" "$2" | jq -cS '{rows: [.rows[] | {day, endpointId, userId, tokenId, requests, errors, promptTokens, completionTokens, totalTokens}], totals}'
+}
+
+# usage_matches <header file> <query> <jq filter>: the filter is true for
+# the usage API's answer.
+usage_matches() { usage_get "$1" "$2" | jq -e "$3" >/dev/null; }
+
+# usage_wait <header file> <query> <jq filter>: poll the usage API until the
+# filter is true for its answer (up to METERING_WAIT seconds).
+usage_wait() {
+	local hdr=$1 query=$2 filter=$3
+	wait_until "$METERING_WAIT" "usage matching $filter" usage_matches "$hdr" "$query" "$filter" ||
+		fail "usage never matched $filter; last answer: $(usage_get "$hdr" "$query" | head -c 600)"
+}
+
+# metering_wait_model <endpoint id>: the hub created the endpoint's LiteLLM
+# model (reconciled on endpoint changes, at the latest within 60 s).
+metering_wait_model() {
+	wait_until 90 "LiteLLM model $1" litellm_has_model "$1" ||
+		fail "LiteLLM has no model $1; it has: $(litellm_models | tr '\n' ' ')"
+}
+
+# sse_usage_chunks <file>: the SSE events of a streamed reply that carry a
+# usage object, as a JSON array.
+sse_usage_chunks() {
+	sed -n 's/^data: \({.*\)$/\1/p' "$1" | jq -s '[.[] | select(.usage != null)]'
+}
+
+# sse_models <file> <model>: every event of a streamed reply names <model>.
+sse_models() {
+	local other
+	other=$(sed -n 's/^data: \({.*\)$/\1/p' "$1" | jq -r --arg m "$2" 'select(.model != $m) | .model' | sort -u | tr '\n' ' ')
+	[[ -z "$other" ]] || fail "stream events name model $other instead of $2"
+}
+
+# e2e_metering_calls <url> <model> <header file> <exact|reported>: the calls
+# of spec 12 §7.1 through the metered path: 3 non-stream chat completions,
+# then 2 streamed ones with the same prompt, the first with
+# stream_options.include_usage, the second without, which must get no usage
+# chunk. Sets MET_REQUESTS, MET_PROMPT and MET_COMPLETION, the counts the
+# usage API must show for these calls, and MET_COMPLETION_EXACT.
+#   exact:    the mock model server, whose usage is the prompt's word count
+#             for both input and output; every reported usage is checked too.
+#   reported: a real model: the sums of the usage its replies reported. The
+#             call without include_usage has the same prompt tokens as the one
+#             with it, but its output length is unknown, so MET_COMPLETION is
+#             then a lower bound (MET_COMPLETION_EXACT=0).
+e2e_metering_calls() {
+	local url=$1 model=$2 hdr=$3 mode=$4 prompt words body out p c chunks n
+	MET_REQUESTS=0 MET_PROMPT=0 MET_COMPLETION=0 MET_COMPLETION_EXACT=1
+	for prompt in "alpha beta gamma" "one two three four" "the quick brown fox jumps"; do
+		words=$(wc -w <<<"$prompt" | tr -d ' ')
+		body=$(jq -nc --arg m "$model" --arg p "$prompt" '{model: $m, max_tokens: 32, messages: [{role: "user", content: $p}]}')
+		out=$(hcurl -f --max-time 300 -H @"$hdr" -H 'Content-Type: application/json' -d "$body" "$url/chat/completions") ||
+			fail "metered chat completion failed"
+		p=$(jq -r '.usage.prompt_tokens // empty' <<<"$out")
+		c=$(jq -r '.usage.completion_tokens // empty' <<<"$out")
+		[[ -n "$p" && -n "$c" ]] || fail "the reply has no usage: ${out:0:300}"
+		# LiteLLM answers with its own model name (the endpoint ID); the hub puts
+		# the served model name back (spec 12 §3.4), so clients see no change.
+		[[ "$(jq -r .model <<<"$out")" == "$model" ]] || fail "the reply's model is $(jq -r .model <<<"$out"), not $model"
+		if [[ "$mode" == exact ]]; then
+			[[ "$p" == "$words" && "$c" == "$words" ]] || fail "usage $p/$c for $words words: ${out:0:300}"
+		fi
+		MET_PROMPT=$((MET_PROMPT + p)) MET_COMPLETION=$((MET_COMPLETION + c)) MET_REQUESTS=$((MET_REQUESTS + 1))
+	done
+	log "  3 non-stream calls, model $model in the replies"
+
+	prompt="please repeat exactly these six words"
+	words=6
+	body=$(jq -nc --arg m "$model" --arg p "$prompt" '{model: $m, max_tokens: 32, stream: true, stream_options: {include_usage: true}, messages: [{role: "user", content: $p}]}')
+	hcurl -fN --max-time 300 -o "$E2E_DIR/stream-usage.out" -H @"$hdr" -H 'Content-Type: application/json' -d "$body" \
+		"$url/chat/completions" || fail "streamed call with include_usage failed"
+	[[ "$(grep '^data: ' "$E2E_DIR/stream-usage.out" | tail -n1)" == "data: [DONE]" ]] || fail "the stream did not end with data: [DONE]"
+	chunks=$(sse_usage_chunks "$E2E_DIR/stream-usage.out") || fail "the stream has events that are not JSON"
+	sse_models "$E2E_DIR/stream-usage.out" "$model"
+	[[ "$(jq length <<<"$chunks")" == 1 ]] || fail "include_usage: expected 1 usage chunk, got: ${chunks:0:400}"
+	p=$(jq -r '.[0].usage.prompt_tokens' <<<"$chunks")
+	c=$(jq -r '.[0].usage.completion_tokens' <<<"$chunks")
+	if [[ "$mode" == exact ]]; then
+		[[ "$p" == "$words" && "$c" == "$words" ]] || fail "stream usage $p/$c for $words words"
+	fi
+	MET_PROMPT=$((MET_PROMPT + p)) MET_COMPLETION=$((MET_COMPLETION + c)) MET_REQUESTS=$((MET_REQUESTS + 1))
+	log "  streamed call with include_usage: one usage chunk ($p in, $c out)"
+
+	body=$(jq -c 'del(.stream_options)' <<<"$body")
+	hcurl -fN --max-time 300 -o "$E2E_DIR/stream-plain.out" -H @"$hdr" -H 'Content-Type: application/json' -d "$body" \
+		"$url/chat/completions" || fail "streamed call without include_usage failed"
+	[[ "$(grep '^data: ' "$E2E_DIR/stream-plain.out" | tail -n1)" == "data: [DONE]" ]] || fail "the stream did not end with data: [DONE]"
+	chunks=$(sse_usage_chunks "$E2E_DIR/stream-plain.out") || fail "the stream has events that are not JSON"
+	sse_models "$E2E_DIR/stream-plain.out" "$model"
+	n=$(jq length <<<"$chunks")
+	((n == 0)) || fail "a client that didn't ask for usage got $n usage chunk(s): ${chunks:0:400}"
+	MET_PROMPT=$((MET_PROMPT + p)) MET_REQUESTS=$((MET_REQUESTS + 1))
+	if [[ "$mode" == exact ]]; then
+		MET_COMPLETION=$((MET_COMPLETION + words))
+	else
+		MET_COMPLETION=$((MET_COMPLETION + 1)) MET_COMPLETION_EXACT=0
+	fi
+	log "  streamed call without include_usage: no usage chunk"
+}
+
+# e2e_metering_check_user <header file> <query> <username> <requests> <errors>:
+# that user's row of the usage API (grouped by user) shows the calls of
+# e2e_metering_calls (MET_*). Token sums are compared for this user only, so
+# pass a user whose calls all succeeded: LiteLLM adds estimated prompt tokens
+# to failed calls.
+e2e_metering_check_user() {
+	local hdr=$1 query=$2 user=$3 requests=$4 errors=$5 row
+	row=$(usage_get "$hdr" "$query" | jq -c --arg u "$user" '[.rows[] | select(.username == $u)] | .[0] // empty')
+	[[ -n "$row" ]] || fail "no usage row for $user"
+	[[ "$(jq -r .requests <<<"$row")" == "$requests" && "$(jq -r .errors <<<"$row")" == "$errors" ]] ||
+		fail "$user: expected $requests requests and $errors errors, got $row"
+	[[ "$(jq -r .promptTokens <<<"$row")" == "$MET_PROMPT" ]] || fail "$user: expected $MET_PROMPT prompt tokens, got $row"
+	if ((MET_COMPLETION_EXACT)); then
+		[[ "$(jq -r .completionTokens <<<"$row")" == "$MET_COMPLETION" ]] || fail "$user: expected $MET_COMPLETION completion tokens, got $row"
+	else
+		(($(jq -r .completionTokens <<<"$row") >= MET_COMPLETION)) || fail "$user: expected at least $MET_COMPLETION completion tokens, got $row"
+	fi
+	jq -e '.totalTokens == .promptTokens + .completionTokens' <<<"$row" >/dev/null || fail "$user: totalTokens is not the sum: $row"
+	log "  $user: $(jq -r '"\(.requests) requests, \(.errors) errors, \(.promptTokens) in, \(.completionTokens) out"' <<<"$row")"
+}
+
+# e2e_metering_delete <endpoint name> <endpoint id> <header file>: delete the
+# endpoint; its LiteLLM model goes and its usage history stays.
+e2e_metering_delete() {
+	local name=$1 id=$2 hdr=$3 before after
+	before=$(usage_counters "$hdr" "endpointId=$id&groupBy=user") || fail "usage query failed"
+	as admin inference delete "$CLUSTER_NAME/$name" >/dev/null || fail "delete $name failed"
+	wait_until 120 "$name to disappear" endpoint_gone "$name" || fail "$name still present"
+	wait_until 90 "LiteLLM model $id to go" litellm_lacks_model "$id" || fail "LiteLLM still has model $id"
+	after=$(usage_counters "$hdr" "endpointId=$id&groupBy=user") || fail "usage query after the delete failed"
+	[[ "$after" == "$before" ]] || fail "usage changed after the delete: before $before, after $after"
+	log "  model $id removed from LiteLLM; usage history unchanged"
 }
