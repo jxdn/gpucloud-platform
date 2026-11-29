@@ -179,6 +179,7 @@ Operator on the cluster first. Without it, vLLM endpoints stay `Failed: Unschedu
 | vLLM endpoint `Failed: Unschedulable` | The cluster has no free `nvidia.com/gpu`: install the NVIDIA device plugin or GPU Operator, or deploy with `--gpus 0` on a CPU runtime. On kind this is expected (and tested) |
 | `make e2e` fails with HTTP 429 | The hub limits logins to 5 per user per minute. e2e reuses the admin login and uses new viewer and operator names each run, so this needs several runs within a minute; wait a minute |
 | A build fails in a repo you didn't touch | Another change in progress in that repo's working tree: `BUILD_REF=HEAD make dev-up` builds from the last commits |
+| `dev-edge-1`'s kube-proxy fails with `too many open files` | Too many kind/k3d clusters for the Docker host's inotify limit (128 instances by default fits about two): raise `fs.inotify.max_user_instances`, see [docs/install.md troubleshooting](docs/install.md#troubleshooting), then `make dev-down` and `make dev-up` |
 | `make dev-up` says Docker is not running | Start Docker Desktop or `colima start` |
 | Port 8443 is in use | Stop what uses it; the dev gateway always listens on `127.0.0.1:8443` |
 
