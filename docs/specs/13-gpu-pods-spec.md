@@ -40,8 +40,9 @@ Goal: a "pod" service like the Create page of public GPU marketplaces. Pick a GP
 | Everyone's pods, users, clusters, web terminal | | | | ✔ |
 
 - The portal shows a `user` only what they use: Offers, My pods, Inference (call only), Usage, Tokens.
-- `api.Roles` gains `RoleUser = "user"`. `KubeGroupForRole(user)` returns `hub:users`. That group is used **only** by the hub's pod endpoints (§5.5) and is bound to nothing cluster-wide. The hub refuses `/k8s/*` for `user` with 403 before reaching the cluster.
-- The agent's identity check (doc 10 §9.2) accepts `hub:users` as a fourth group.
+- `api.Roles` gains `RoleUser = "user"` (api v0.8.0). `KubeGroupForRole(user)` stays `""`, and the hub refuses `/k8s/*` for `user` with 403 before reaching the cluster.
+- api v0.9.0 adds `KubeGroupUsers = "hub:users"` and `PodIdentityGroup(role)`: the same as `KubeGroupForRole`, except that `user` gets `hub:users`. Only the hub's pod endpoints (§5.5) use it. The group is bound to nothing cluster-wide.
+- The agent's identity check (doc 10 §9.2) accepts `hub:users` as a fourth group (`api.AgentKubeGroups()`).
 - The install manifest binds no cluster-wide role to `hub:users`. Pod access comes only from the per-namespace RoleBinding (§3.1).
 - The authz matrix test covers the new role on every route.
 - Later, a vcluster per user (§7, P3) may give users their own kubectl.
@@ -50,7 +51,7 @@ Goal: a "pod" service like the Create page of public GPU marketplaces. Pick a GP
 
 Pods offer only **A40, H100, H200 and B200**.
 
-The GFD `nvidia.com/gpu.product` value is the NVML device name with spaces replaced by `-`. Examples:
+The GFD `nvidia.com/gpu.product` value is the NVML device name, sanitised. Per GFD source (`k8s-device-plugin` `internal/lm/resource.go`, `sanitise`), characters outside `[A-Za-z0-9-_. ]` are removed and runs of whitespace become `-`. `-SHARED` is appended when the GPU is shared and the resource isn't renamed. The values below are the expected NVML names. P1-7's staging check confirms them with `kubectl get nodes -L nvidia.com/gpu.product`. The first-token rule doesn't depend on the exact suffix. Examples:
 
 | Model | Product labels (examples) |
 |---|---|
@@ -218,7 +219,7 @@ The manifest lives in gpucloud-hub `internal/install`. Changes:
 
 ### 4.4 Pod status
 
-The agent reports status for every pod ID in the applied desired state, plus `presentPodIds` (`hub.local/pod-id` values on managed StatefulSets and PVCs).
+The agent reports status for every pod ID in the applied desired state, plus `presentPodIds` (`hub.local/pod-id` values on managed StatefulSets and PVCs) and `presentNamespaces` (existing managed `hub-u-*` namespaces). The hub drops a tombstone once the object is absent from these lists.
 
 The phase comes from a pure function, `status/podphase.go`, with table tests for every row. Rules in order:
 
@@ -265,7 +266,8 @@ The names below are binding. The field lists are a minimum.
   - `nodes []NodeInventory`;
   - `storageClasses []StorageClassInfo`;
   - `pods []PodStatus`;
-  - `presentPodIds []string`.
+  - `presentPodIds []string`;
+  - `presentNamespaces []string`.
 - `GPUModel` constants: A40, H100, H200, B200.
 - `ModelForProduct(label string) (GPUModel, variant string, ok bool)`, implementing the §1.2 rule, with its table test.
 - `GPUOffer`:
@@ -357,7 +359,7 @@ The catalog is code, like `runtimes.go`. Digests are pinned and verified in P1-3
 | GET | `/api/v1/pods/{id}/events` | owner or admin | Hub events + Kubernetes events for the pod |
 | GET, PUT | `/api/v1/clusters/{id}/pod-settings` | admin | `ClusterPodSettings` |
 
-- **Identity on pod endpoints:** logs, exec and portforward go through the cluster's tunnel transport with the caller's identity headers: user `hub:<provider>:<username>` and the group for their role (`hub:users` for `user`).
+- **Identity on pod endpoints:** logs, exec and portforward go through the cluster's tunnel transport with the caller's identity headers: user `hub:<provider>:<username>` and group `api.PodIdentityGroup(role)` (`hub:users` for `user`).
   - The agent impersonates the caller, so Kubernetes RBAC is the second check. The owner gets in through the RoleBinding, an admin through cluster-admin.
   - An operator who isn't the owner fails both the hub check and RBAC.
 - **Exec WebSocket:** the frame protocol is the same as spec 09 §10 (binary stdin/stdout, JSON `resize`, a `ready` frame).
