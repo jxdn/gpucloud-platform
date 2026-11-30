@@ -368,7 +368,7 @@ The catalog is code, like `runtimes.go`. Digests are pinned and verified in P1-3
   - Limits: `HUB_POD_EXEC_MAX_SESSIONS` (default 50); idle timeout as the web shell.
 - **Admin access (D7):** when an admin who isn't the owner uses exec, logs or portforward, the hub records `pod.admin_access` (who, what). The owner sees it in the pod's events.
 - **Authz:** new action `ActionPods` (user, operator, admin). Offers and templates need only `ActionSelf`. A caller who is neither the owner nor an admin gets **404** on every `/pods/{id}` route, so pod IDs can't be probed.
-- **Events:** `pod.created`, `pod.started`, `pod.stopped`, `pod.restarted`, `pod.phase_changed`, `pod.failed`, `pod.delete_requested`, `pod.deleted`, `pod.exec_opened`, `pod.exec_closed`, `pod.admin_access`, `pod.orphaned`.
+- **Events:** `pod.created`, `pod.started`, `pod.stopped`, `pod.restarted`, `pod.phase_changed`, `pod.failed`, `pod.delete_requested`, `pod.deleted`, `pod.exec_opened`, `pod.exec_closed`, `pod.admin_access`, `pod.orphaned`; plus `cluster.pod_settings_updated` (actor: the admin; message: the changed field names), because the egress allow list is a security setting.
   - Events gain a `podId` column and filter. A `user` sees only events of their own pods.
 
 ### 5.6 GPU-hour ledger (recorded in P1, shown in P2; D11)
@@ -399,7 +399,7 @@ The catalog is code, like `runtimes.go`. Digests are pinned and verified in P1-3
 | Phase | Content |
 |---|---|
 | **P1 (MVP)** | `user` role; per-user namespaces + RBAC; GPU inventory; offers for the four models with filters; templates; create, stop, start, restart, destroy (tombstones); status; browser terminal; logs; events; `hubctl pod` incl. port-forward; cluster pod settings; GPU-hour ledger (recorded); orphaned pods; fake-GPU e2e on kind; docs (cluster requirements, security model) |
-| **P2** | Browser links to pod HTTP ports (Jupyter, ComfyUI, …) on per-pod subdomains `p-<id>.<host>` with their own origin (wildcard certificate: on-demand TLS or the internal CA); SSH via `hubctl pod ssh` / VS Code ProxyCommand; GPU-hour usage page; per-user quotas (ResourceQuota in the user namespace + hub checks); idle and failed auto-stop; GPU model list as an admin setting; on-start script; private registry auth; user templates; account env/secrets; `hubctl pod cp`; recycle (re-pull); NetworkPolicy self-test badge; `hostUsers: false` where supported; pre-pull DaemonSet and a "cached" badge; compute-capability and driver filters; max lifetime |
+| **P2** | Browser links to pod HTTP ports (Jupyter, ComfyUI, …) on per-pod subdomains `p-<id>.<host>` with their own origin (wildcard certificate: on-demand TLS or the internal CA); SSH via `hubctl pod ssh` / VS Code ProxyCommand; GPU-hour usage page; per-user quotas (ResourceQuota in the user namespace + hub checks); idle and failed auto-stop; GPU model list as an admin setting; on-start script; private registry auth; user templates; account env/secrets; `hubctl pod cp`; recycle (re-pull); NetworkPolicy self-test badge; `hostUsers: false` where supported; pre-pull DaemonSet and a "cached" badge; compute-capability and driver filters; max lifetime; Jupyter token in a Secret (envFrom) instead of the StatefulSet env |
 | **P3** | Prices per GPU model and cost reports (or the OpenCost add-on); GPU utilisation per pod (DCGM add-on); snapshots / save as template; volumes; disk resize; free-disk filter from `CSIStorageCapacity`; MIG slices; automatic scheduling across clusters ("any cluster"); reservations; interruptible low-priority pods; **a vcluster per user** (add-on, ADR 0004: the user's own virtual Kubernetes inside their `hub-u-<id>` namespace, with kubectl through the hub; planned) |
 
 ## 8. Tasks for P1
@@ -412,7 +412,7 @@ The catalog is code, like `runtimes.go`. Digests are pinned and verified in P1-3
 | P1-3 | Backend | hub: migrations, store, ledger, offers, templates (verified pins), cluster pod settings, desired-state render (golden tests), API, authz, events, status ingest, orphaning on user delete/disable | P1-1 |
 | P1-4 | Backend | hub: exec WebSocket, logs stream, portforward proxy, events endpoint, admin-access events | P1-3 |
 | P1-5 | Frontend | portal: offers, create, my pods, detail with terminal and logs, admin views | P1-1 (types); P1-3/4 to run |
-| P1-6 | Backend | cli: `hubctl pod …` incl. port-forward | P1-3/4 |
+| P1-6 | Agent engineer | cli: `hubctl pod …` incl. port-forward (built against v0.9.0 and the CLI fake hub) | P1-1 (hub P1-3/4 for the smoke test) |
 | P1-7 | Tester | e2e with fake GPUs on kind: create → Running → exec `echo ok` → logs → stop releases GPU → start → restart keeps node → destroy deletes PVC; a second `user` can't exec, log or port-forward into the first user's pod (hub and RBAC); a `user` gets 403 on `/k8s`; over-ask stays Pending; a non-offered GPU label is left out of offers. Plus docs and a real-GPU check on staging | all |
 
 - P1-2 and P1-3 can run in parallel after P1-1. P1-5 can start on the API types.
