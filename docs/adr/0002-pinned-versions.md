@@ -93,6 +93,7 @@ Pinned by tag and digest (`repo:tag@sha256:...`, the multi-arch index digest).
 | nvidia/cuda | 12.8.2-base-ubuntu24.04 (multi-arch) | `sha256:b382332b575435b081b805b15b3aa1779a350a4e513f4d0449b4d7ad098e94ff` | 2026-04-27 | gpucloud-hub `internal/desired` pod templates (P1-3, spec 13): the `cuda` base template |
 | pytorch/pytorch | 2.11.0-cuda12.8-cudnn9-runtime (linux/amd64 only; the offered GPU hosts are x86) | `sha256:eee11b3b3872a8c838e35ef48f08b2d5def2080902c7f666831310ca1a0ef2be` | 2026-03-23 | gpucloud-hub `internal/desired` pod templates (P1-3): the `pytorch` template |
 | quay.io/jupyter/pytorch-notebook | cuda12-2026-11-15 (MinCUDA 12.8 until P1-7 checks the bundled PyTorch CUDA build) | `sha256:a927b8d2f8e243ea88453f118712b2d825280f065a7ed23b444c6faae249f905` | 2026-11-15 | gpucloud-hub `internal/desired` pod templates (P1-3): the `jupyter` template. The `vllm` pod template reuses the vllm/vllm-openai pin above |
+| busybox | 1.37.0 (multi-arch incl. linux/amd64 and linux/arm64) | `sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec` | 2026-10-28 (tag pushed) | gpucloud-hub `internal/desired` `PodMockImage`: the hidden `mock` pod template (tests and demos; has a shell for exec). The dev kind cluster side-loads it (P1-7) |
 
 ### Runtime flags (T12, verified 2026-11-28)
 
