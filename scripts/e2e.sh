@@ -173,29 +173,6 @@ run_id=$(openssl rand -hex 3)
 VIEWER=e2e-viewer-$run_id
 OPERATOR=e2e-operator-$run_id
 
-# create_user <name> <role> [check-temp]: admin creates the user with a
-# temporary password, the user changes it (hubctl user passwd) and logs in
-# with hubctl. With check-temp, first prove that hubctl login refuses the
-# temporary password (one more login attempt).
-create_user() {
-	local u=$1 role=$2
-	random_secret >"$E2E_DIR/$u.temp"
-	random_secret >"$E2E_DIR/$u.password"
-	as admin user create "$u" --role "$role" --password-stdin <"$E2E_DIR/$u.temp" >/dev/null ||
-		fail "create $u failed"
-	if [[ "${3:-}" == check-temp ]]; then
-		expect_fail 'change your password|password_change_required|must change' \
-			as "$u" login --hub "$HUB_PUBLIC_URL" --ca-file "$CA_FILE" --username "$u" --password-stdin <"$E2E_DIR/$u.temp"
-	fi
-	cat "$E2E_DIR/$u.temp" "$E2E_DIR/$u.password" |
-		as "$u" user passwd --hub "$HUB_PUBLIC_URL" --ca-file "$CA_FILE" --username "$u" --password-stdin >/dev/null ||
-		fail "$u could not change the temporary password"
-	as "$u" login --hub "$HUB_PUBLIC_URL" --ca-file "$CA_FILE" --username "$u" --password-stdin \
-		<"$E2E_DIR/$u.password" >/dev/null || fail "$u login failed"
-	[[ "$(as "$u" -o json whoami | jq -r .role)" == "$role" ]] || fail "$u is not $role"
-	rm -f "$E2E_DIR/$u.temp"
-}
-
 step "AUTH-11: admin creates a viewer and an operator; they change their temporary passwords"
 create_user "$VIEWER" viewer check-temp
 create_user "$OPERATOR" operator
@@ -348,7 +325,7 @@ only_new_pod() {
 }
 wait_until 60 "the old agent pod to go" only_new_pod || fail "the agent pod was not replaced"
 new_pod=$(kc -n hub-system get pods -o name)
-new_tunnel() { kc -n hub-system logs "$new_pod" | grep -q 'tunnel connected'; }
+new_tunnel() { kc -n hub-system logs "$new_pod" | grep 'tunnel connected' >/dev/null; }
 wait_until 60 "the new agent pod's tunnel" new_tunnel || fail "$new_pod did not connect"
 log "  ${old_pods#pod/} replaced by ${new_pod#pod/}, which reconnected"
 e2e_wait_connected 60

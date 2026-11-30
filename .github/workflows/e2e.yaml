@@ -1,7 +1,7 @@
 # End-to-end test on kind (spec 09 §12 T25, doc 11 §6): builds every image and
 # hubctl from the main branch of each repo, runs `make demo` (dev-up, e2e,
 # dev-down, as separate steps) with the LiteLLM add-on on, then e2e once more
-# with it off (spec 12, ADR 0004), and uploads the hub, agent, gateway and
+# with it off (spec 12, ADR 0004), then the GPU pods test (spec 13), and uploads the hub, agent, gateway and
 # LiteLLM logs when it fails.
 # Images are built and loaded locally only; nothing is pushed anywhere.
 #
@@ -113,6 +113,12 @@ jobs:
         run: |
           DEV_LITELLM=0 SKIP_BUILD=1 make dev-up
           make e2e
+
+      # GPU pods (spec 13) on the same cluster with fake GPUs: about 6-8
+      # minutes, so it fits this job's budget. Needs no LiteLLM.
+      - name: make e2e-pods
+        working-directory: gpucloud-platform
+        run: make e2e-pods
 
       - name: Collect logs
         if: failure()

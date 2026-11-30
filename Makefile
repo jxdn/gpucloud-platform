@@ -1,4 +1,4 @@
-.PHONY: workspace lint test dev-up dev-down e2e e2e-llamacpp demo trust-ca
+.PHONY: workspace lint test dev-up dev-down e2e e2e-llamacpp e2e-pods demo trust-ca
 
 SCRIPTS := $(wildcard scripts/*.sh) $(wildcard scripts/lib/*.sh) $(wildcard deploy/*.sh) $(wildcard deploy/compose/*.sh)
 
@@ -27,6 +27,10 @@ e2e:
 # The same flow with llama.cpp on CPU and a real model (15 min, not in CI).
 e2e-llamacpp:
 	./scripts/e2e-llamacpp.sh
+
+# GPU pods (spec 13) on the dev cluster with fake GPUs, against a running dev-up.
+e2e-pods:
+	./scripts/e2e-pods.sh
 
 # dev-up, e2e, then dev-down; KEEP=1 keeps the environment running. The
 # environment is removed even when e2e fails, and the e2e result is kept.

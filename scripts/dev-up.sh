@@ -113,9 +113,12 @@ else
 	ok "kind cluster $CLUSTER_NAME created"
 fi
 chmod 0600 "$KUBECONFIG_FILE"
-kind load docker-image --name "$CLUSTER_NAME" "$AGENT_IMAGE" "$MOCKLLM_IMAGE" >"$DEV_DIR/kind-load.log" 2>&1 ||
+# The hub's mock pod template image (busybox) too: Docker Hub pulls from
+# inside kind can time out.
+docker image inspect "$POD_MOCK_IMAGE" >/dev/null 2>&1 || docker pull -q "$POD_MOCK_IMAGE" >/dev/null
+kind load docker-image --name "$CLUSTER_NAME" "$AGENT_IMAGE" "$MOCKLLM_IMAGE" "$POD_MOCK_IMAGE" >"$DEV_DIR/kind-load.log" 2>&1 ||
 	die "kind load failed, see $DEV_DIR/kind-load.log"
-ok "loaded $AGENT_IMAGE and $MOCKLLM_IMAGE into $CLUSTER_NAME"
+ok "loaded $AGENT_IMAGE, $MOCKLLM_IMAGE and ${POD_MOCK_IMAGE%%@*} into $CLUSTER_NAME"
 
 # 3. Every container is recreated from the current images; volumes are kept.
 docker rm -f "$GATEWAY_CONTAINER" "$HUB_CONTAINER" "$PORTAL_CONTAINER" \

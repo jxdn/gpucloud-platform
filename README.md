@@ -100,6 +100,7 @@ bin/hubctl kubectl dev-edge-1 -- get pods
 | `make dev-up` | kind cluster `dev-edge-1` + gateway + hub + portal + the LiteLLM metering add-on. Re-running keeps the cluster, data and CA |
 | `make e2e` | the acceptance test against a running dev-up (`scripts/e2e.sh`), with the token metering checks when the add-on is on |
 | `make e2e-llamacpp` | the same flow with llama.cpp and a real model on CPU (first run up to 15 minutes; not in CI) |
+| `make e2e-pods` | GPU pods (spec 13) on `dev-edge-1` with fake GPUs: offers, create, exec, logs, port-forward, isolation, stop/start, orphaning (`scripts/e2e-pods.sh`) |
 | `make dev-down` | removes it all. `PURGE=1` also forgets the dev CA, the admin password and the add-on's secrets |
 | `make demo` | dev-up, e2e, dev-down. `KEEP=1` keeps it running |
 | `make trust-ca` | trusts the dev CA in your macOS keychain (asks for your password) |
@@ -193,6 +194,7 @@ Milestones from [spec 09 §12](docs/specs/09-mvp1-build-spec.md): **A** foundati
 ## Docs
 
 - [Install guide](docs/install.md): `deploy/install.sh`, CA trust, clusters, upgrades, backups
+- GPU pods: [cluster requirements](docs/gpu-pods/cluster-requirements.md) (GPU Operator, NetworkPolicy, storage, pod settings, fake GPUs for testing) and the [security model](docs/gpu-pods/security-model.md)
 - [Specs](docs/specs/): 09 build spec, 10 auth, 11 repo structure
 - [Decision records](docs/adr/)
 - [Version pins](versions.env) and [ADR 0002](docs/adr/0002-pinned-versions.md)

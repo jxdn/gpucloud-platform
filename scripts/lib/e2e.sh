@@ -141,6 +141,29 @@ e2e_logout_users() {
 	shopt -u nullglob
 }
 
+# create_user <name> <role> [check-temp]: admin creates the user with a
+# temporary password, the user changes it (hubctl user passwd) and logs in
+# with hubctl. With check-temp, first prove that hubctl login refuses the
+# temporary password (one more login attempt).
+create_user() {
+	local u=$1 role=$2
+	random_secret >"$E2E_DIR/$u.temp"
+	random_secret >"$E2E_DIR/$u.password"
+	as admin user create "$u" --role "$role" --password-stdin <"$E2E_DIR/$u.temp" >/dev/null ||
+		fail "create $u failed"
+	if [[ "${3:-}" == check-temp ]]; then
+		expect_fail 'change your password|password_change_required|must change' \
+			as "$u" login --hub "$HUB_PUBLIC_URL" --ca-file "$CA_FILE" --username "$u" --password-stdin <"$E2E_DIR/$u.temp"
+	fi
+	cat "$E2E_DIR/$u.temp" "$E2E_DIR/$u.password" |
+		as "$u" user passwd --hub "$HUB_PUBLIC_URL" --ca-file "$CA_FILE" --username "$u" --password-stdin >/dev/null ||
+		fail "$u could not change the temporary password"
+	as "$u" login --hub "$HUB_PUBLIC_URL" --ca-file "$CA_FILE" --username "$u" --password-stdin \
+		<"$E2E_DIR/$u.password" >/dev/null || fail "$u login failed"
+	[[ "$(as "$u" -o json whoami | jq -r .role)" == "$role" ]] || fail "$u is not $role"
+	rm -f "$E2E_DIR/$u.temp"
+}
+
 # e2e_admin_login: hubctl as admin (step 1a). Reuses the token of an earlier
 # run while it still works; otherwise logs in with the bootstrap password
 # (no forced password change, doc 10 §4.2), for one day.
@@ -306,7 +329,7 @@ for m in data:
     print(m["id"])
 '
 }
-litellm_has_model() { litellm_models | grep -qx -- "$1"; }
+litellm_has_model() { litellm_models | grep -x -- "$1" >/dev/null; }
 # litellm_lacks_model <name>: LiteLLM answered, without that model.
 litellm_lacks_model() {
 	local m
