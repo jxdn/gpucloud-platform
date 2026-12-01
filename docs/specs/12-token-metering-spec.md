@@ -197,3 +197,81 @@ With `HUB_LITELLM_URL` empty the other five are ignored, even if invalid, so `.e
   - a viewer's token sees only the viewer's own calls;
   - deleting the endpoint removes the LiteLLM model, and usage history stays;
   - with the add-on off, the MVP-1 e2e still passes unchanged.
+
+## 8. External endpoints (phase 1b)
+
+An admin registers an OpenAI-compatible server outside the platform's clusters, such as a vLLM at `http://10.1.2.3:8000/v1`. Users call it through the hub, with their hub token, at the same URL shape as a hub-deployed endpoint. It is routed and metered through LiteLLM.
+
+### 8.1 Record and API (gpucloud-api `ExternalEndpoint`, prefix `ext-`)
+
+- **Fields:** `id` (`ext-` + 10 base32), `name` (the endpoint name rule; unique among external endpoints), `displayName` (optional, at most 128 characters), `upstreamURL` (the base URL up to and including `/v1`), `model` (the upstream model ID, sent upstream as is), `apiKey` (optional, write-only), `createdAt`.
+- **Views:**
+  - admin: everything except the key, plus `hasAPIKey`;
+  - everyone else: id, name, displayName, model, url, health (no upstream URL).
+  - `url` = `{public}/ep/{id}/v1`.
+  - `health`: `unknown`, `reachable` or `unreachable`, with `healthMessage` and `checkedAt`.
+- **Routes:**
+  - `GET /api/v1/external-endpoints` and `GET /api/v1/external-endpoints/{id}`: any role that may call inference, with the view for that role;
+  - `POST /api/v1/external-endpoints` (201) and `DELETE /api/v1/external-endpoints/{id}` (204): admin only.
+  - No update in v1: to change the upstream or the key, delete and add again. The ID changes, and so does the client URL.
+- **API key:** stored in the hub database and never returned or logged. LiteLLM gets it as the model's `api_key` and stores it encrypted with its salt key. Without a key, the hub sends `none`, because LiteLLM's OpenAI client needs a value.
+- **Events:** `external_endpoint.created` and `external_endpoint.deleted`, with actor and IP.
+
+### 8.2 Calls
+
+- `/ep/{ext-id}/*` uses the same auth chain and role as other `/ep` calls.
+- The metered POSTs (chat/completions, completions, embeddings) take the §3.4 path:
+  - the model in the body becomes the ext ID;
+  - the response's `model` is restored to the upstream model ID.
+- `GET /v1/models` (and `/models`) is answered by the hub with the one model.
+- Any other path is a 404 in OpenAI format. The hub never proxies to the upstream directly, so all traffic is metered.
+- **Add-on off** (`HUB_LITELLM_URL` empty):
+  - calls get 503 `metering_unavailable`, with a message saying that external endpoints need the LiteLLM add-on;
+  - the admin API keeps working and the list still shows the endpoints, so they can be prepared before the add-on is on.
+  - They are never served unmetered.
+
+### 8.3 LiteLLM model
+
+- The reconciler lists external endpoints next to hub endpoints. An external endpoint always counts as Ready.
+- The model it gets:
+  - `model_name` = ext ID;
+  - `litellm_params.model` = `openai/<model>`;
+  - `api_base` = `upstreamURL`;
+  - `api_key` = the record's key;
+  - `cooldown_time` 0;
+  - `model_info.hub_endpoint_id` = ext ID, `hub_cluster_id` = "", `hub_endpoint_name` = name.
+- The fingerprint covers all of these, so a changed key or URL shows as drift. Deleting the record deletes the LiteLLM model on the next run, which a Kick starts.
+- **Usage:** usage by endpoint shows the ext ID with its name and cluster `external`. Usage by model shows the upstream model ID.
+
+### 8.4 Health
+
+- Every 60 s, and at once after a create, the hub sends `GET {upstreamURL}/models` with the key as Bearer.
+- Limits: a 5 s timeout, no redirects, at most 1 MiB read.
+- Any 2xx counts as reachable. Anything else is unreachable, with a short message (the HTTP status or the dial error, never the body).
+- The state is kept in memory only, so it is `unknown` until the first check. The health check runs whether or not the add-on is on.
+
+### 8.5 SSRF guard
+
+- **At create** (api validation plus hub checks):
+  - the scheme is `http` or `https`;
+  - the URL has a host and no user info, query or fragment;
+  - the host is not `localhost` or `*.localhost`;
+  - the host is not a compose service (`hub`, `litellm`, `litellm-db`, `gateway`, `portal`), nor the host of `HUB_LITELLM_URL` or `HUB_UPSTREAM_URL`;
+  - a literal IP, or each IP the name resolves to, is not loopback, unspecified, link-local (169.254.0.0/16 including metadata at 169.254.169.254, fe80::/10), multicast, `fd00:ec2::254`, or an IP the hub's blocked names resolve to.
+  - Private ranges (10/8, 172.16/12, 192.168/16) are allowed: they are the use case.
+- **At dial:** the health checker's dialer checks the connected IP again, against DNS rebinding.
+- **Accepted risk:** LiteLLM makes the real calls and resolves the name itself, so a name that re-resolves to an internal address after create is guarded only at create and by the health dialer. Creating these is admin-only.
+
+### 8.6 CLI
+
+- `hubctl inference external add <name> --url <base> --model <id> [--display-name] [--api-key-stdin | --ask-api-key]`.
+- `hubctl inference external list|get <id|name>|delete <id|name>`. The alias is `ext`.
+- The key is read from stdin or a hidden prompt, never from a flag.
+
+### 8.7 Decisions for the user (defaults chosen)
+
+1. **Add-on off:** calls get 503 `metering_unavailable` (default). The alternative is to serve them unmetered.
+2. **Key at rest:** stored in plain text in the hub's SQLite, never returned (default). The alternative is AES-GCM with a key from a new env var.
+3. **No update in v1:** delete and re-add to change anything (default). The alternative is a PATCH for key, URL, model and display name that keeps the ID.
+4. **Visibility:** every role that may call inference sees the list, without the upstream URL (default). The alternative is admins and operators only.
+5. **Private ranges allowed, loopback and link-local refused** (default). The alternative is an allow-list of CIDRs in config.
