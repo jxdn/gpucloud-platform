@@ -452,13 +452,13 @@ One role chat runs at a time, so the tasks run **in this order**. The cut line f
 |---|---|---|---|---|
 | **P2-0** Piped exec (briefed 2026-12-01) | Backend | hub, cli, platform | none | `/exec?tty=false` + the `{"type":"stdin_eof"}` frame → v5 `[255,0]`. hubctl uses them when stdin isn't a TTY. The e2e drops its `exit` workaround; `echo ok` gives rc 0 with no hang. Brief: `P2-0-piped-exec-brief.md` |
 | **P2-1** Billing v1: GPU + disk | Backend → Frontend | api, hub, cli, portal | P2-0 | §10.1. Versioned admin prices (GPU per model per hour, disk per GiB-month); a new disk ledger; cost by splitting at price changes and Asia/Singapore months; usage API, CSV export, monthly statements with billing codes; prices on offers, create and pod detail; `hubctl billing …`; portal "Usage & cost" page and admin prices. Tests per §10.1 |
-| **P2-2** Browser links (path-based, separate origin) | Agent engineer → Backend → Frontend; platform | agent, api, hub, portal, platform | P2-1, B5 | §10.2. **Agent:** `/svc/` serves hub-managed Services in `hub-u-*`, WebSocket included. **Hub:** a pods listener on its own origin, with tickets and per-pod cookies, proxying via the tunnel. **api:** `PodPort.PathMode`. **Jupyter:** base_url + token in a Secret. **Portal:** Open buttons. **Platform:** the second gateway port. Security tests from §10.2 |
+| **P2-2** Browser links (path-based, separate origin) | Agent engineer → Backend → Frontend; platform | agent, api, hub, portal, platform | P2-1, B5 | §10.2. **Agent:** `/svc/` serves hub-managed Services in `hub-u-*`, WebSocket included. **Hub:** a pods listener on its own origin, with tickets and per-pod cookies, proxying via the tunnel. **api:** `PodPort.PathMode`. **Jupyter:** base_url, allow_origin, trust_xheaders (token stays in env, §10.2). **Portal:** Open buttons. **Platform:** the second gateway port. Security tests from §10.2 |
 | **P2-3** SSH and VS Code | Backend → Frontend | api, hub, cli, portal | P2-2 | Account SSH public keys (`/api/v1/me/ssh-keys`, ≤ 10, ed25519 or rsa ≥ 3072). An init container copies a pinned static `dropbear` into an `emptyDir`; a wrapper starts it on port 2222, then execs the template command. `hubctl pod ssh`, `ssh-proxy` (ProxyCommand over the port-forward) and `ssh-config`. Portal: keys page and copyable lines. e2e: ssh `echo ok` on kind |
 | *cut line: round 1 ends here* | | | | |
 | P2-4 | (round 2) | | | Subdomain links `<port>-<podId>.pods.<host>`, once wildcard DNS and a certificate exist (one origin per pod; lifts the app limits in §10.2) |
 | P2-5 | (round 2) | | | Billing v2: per-cluster prices, invoices/credits, inference-token cost (spec 12); an optional user-chosen "stop after N h idle" to save money (opt-in, not enforced) |
 | P2-6 | (round 2) | | | GPU model list as an admin setting; compute-capability and driver filters |
-| P2-7 | (round 2) | | | On-start script; account env/secrets; private registry auth; user templates; recycle; pre-pull + "cached" badge; `hubctl pod cp`; NetworkPolicy self-test; `hostUsers: false` |
+| P2-7 | (round 2) | | | On-start script; account env/secrets; private registry auth; Jupyter token in a Secret (needs agent Secret RBAC); user templates; recycle; pre-pull + "cached" badge; `hubctl pod cp`; NetworkPolicy self-test; `hostUsers: false` |
 
 ### 10.1 Billing v1 (P2-1): GPU and disk
 
@@ -527,20 +527,23 @@ The user's answers (2026-12-01):
    - No cookie or ticket → 404. Another user's cookie → 404.
 3. **Owner only.** Admins don't get browser links to other users' pods. They keep terminal, logs and port-forward (D7, audited).
    - **Why:** all pods share the one pods origin. A page from pod A could read pod B's pages in a browser that holds cookies for both. Owner-only means one browser only holds one user's pods, and an attack on yourself gains nothing.
-4. **Proxy.** pods listener → tunnel → agent `/svc/hub-u-<owner>/<podId>/<port>/…` (HTTP and WebSocket).
-   - Requests to the pod: strip the hub session cookie, all `hubpod_*` cookies, `Authorization`, and the hub's identity headers.
-   - Responses from the pod: drop any `Set-Cookie` that uses the hub's session cookie name.
-   - **Known limit:** cookies ignore ports, so a pod page's JavaScript can still overwrite the owner's hub cookie on that host. That's harmless to others under owner-only links, and costs at worst the owner's own session. Moving to a per-pod origin (P2-4) or a `__Host-` cookie on a separate hostname would fully remove it.
-5. **Path handling:** a new field `PodPort.PathMode` in api: `strip` (default) or `keep`.
-   - `strip` removes `/p/<podId>/<port>`. It works for apps that use relative links, e.g. `python -m http.server`.
-   - `keep` passes the full path, for apps with a base-path setting.
-   - Templates set it:
-     - Jupyter uses `keep` with `--ServerApp.base_url=/p/<podId>/8888/`, rendered by the hub;
-     - TensorBoard needs `--path_prefix`;
-     - Gradio needs `root_path`;
-     - code-server works with `strip`.
+4. **Proxy.** pods listener → tunnel → agent `/svc/hub-u-<owner>/<podId>/<port>/<rest>?<query>` (HTTP and WebSocket). The agent passes `<rest>` through as-is.
+   - **Requests to the pod:** strip only the hub's own credentials: the hub session cookie, all `hubpod_*` cookies, `Authorization` **only if** it carries a hub token, and the hub identity headers.
+     - The pod app's **own cookies must pass** (Jupyter's login and `_xsrf` cookies).
+     - The hub sets `X-Forwarded-Host` (`<host>:8444`), `X-Forwarded-Proto: https` and `X-Forwarded-Prefix: /p/<podId>/<port>`.
+   - **Responses from the pod:** drop any `Set-Cookie` that uses the hub session cookie name or a `hubpod_` prefix. In `strip` mode, rewrite an absolute-path `Location: /x` to `/p/<podId>/<port>/x`.
+   - **Known limit:** cookies ignore ports, so a pod page's JavaScript can still overwrite the owner's hub cookie on that host. That's harmless to others under owner-only links, and costs at worst the owner's own session. A per-pod origin (P2-4) removes it.
+5. **Path handling:** a new field `PodPort.PathMode` in api: `strip` (the default, "") or `keep`.
+   - `strip` sends `<rest>` without `/p/<podId>/<port>`. It works for apps with relative links.
+   - `keep` sends the full `p/<podId>/<port>/<rest>`, for apps with a base-path setting.
+   - **Jupyter template:** port 8888 is `keep`. The hub renders these args:
+     - `--ServerApp.base_url=/p/<podId>/8888/`;
+     - `--ServerApp.allow_origin=<HUB_PODS_PUBLIC_URL>`, because the kernel WebSocket's Origin is the pods origin;
+     - `--ServerApp.trust_xheaders=True`.
+     These change Jupyter pods' desired state, so existing Jupyter pods restart once on upgrade, or if `HUB_PODS_PUBLIC_URL` changes.
+   - TensorBoard needs `--path_prefix`, Gradio needs `root_path`, and code-server works with `strip`.
    - **App limit:** an app that hard-codes absolute `/…` paths and has no base-path option won't work until P2-4. Document this in the portal and the docs.
-6. **Jupyter token:** moves to a Secret `<podId>-jupyter` (`envFrom`). The Open link for a Jupyter port appends `?token=`.
+6. **Jupyter token:** it **stays in the pod env** for now. A Secret would need the agent to hold cluster-wide Secret permissions, or a bind-based Role per namespace. That's not worth it given the exposure analysis: only the owner and admins can read `hub-u-*`, and ingress comes only from hub-system. The move is deferred to P2-7. After the ticket auth, the hub redirects a Jupyter template's port 8888 to `/p/<podId>/8888/lab?token=<token>`.
 7. **Pods and hub-system:** the NetworkPolicy already allows ingress from hub-system (the agent).
 
 ### 10.3 Decisions for the user (recommended default first)
