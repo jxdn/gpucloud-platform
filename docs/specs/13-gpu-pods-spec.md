@@ -515,7 +515,9 @@ The user's answers (2026-12-01):
 **Why not the hub's own origin:** a pod's web page on the hub origin could call `/api/v1` with the viewer's session cookie, and the hub's CSRF check (same Origin) would pass.
 
 **Design:**
-1. **Origin.** A second hub listener behind the gateway: `HUB_PODS_PUBLIC_URL`, e.g. `https://<host>:8444` (B5).
+1. **Origin.** A second hub listener behind the gateway: `HUB_PODS_PUBLIC_URL`, i.e. `https://<host>:8444`.
+   - **B5, the user's choice 2026-12-01: port 8444 now.**
+   - Using 443 for both would need a second hostname (one DNS record) or subdomains, which is P2-4.
    - Links are `https://<host>:8444/p/<podId>/<port>/…`.
    - The hub's main origin never serves `/p/`, and the pods listener serves nothing else.
    - The port makes it a different origin, so the hub's exact Origin check (`sameOrigin` in authmw.go, port included) rejects cookie-authenticated API calls and WebSocket upgrades from pod pages. Sec-Fetch-Site from there is `same-site`, not `same-origin`, so that's rejected too.
@@ -549,4 +551,4 @@ The user's answers (2026-12-01):
 | B2 | Charge for disk? | **Answered:** yes, per GiB-month from the requested size while the PVC exists, running or stopped (§10.1) |
 | B3 | Billing code per user | **Answered:** yes, optional, set by admins, in statements and CSV |
 | B4 (U7) | Charge GPU from bound, image pull included | **Answered:** yes |
-| B5 | The second gateway port for pod links | **8444** on the same host. NUS IT must open it on the staging firewall, as for 443 |
+| B5 | The second gateway port for pod links | **Answered:** 8444 on the same host. NUS IT must open it on the staging firewall |
