@@ -11,7 +11,9 @@
 #   GATEWAY_EXTRA_NAMES  more names for the same site, space separated (dev: "gateway 127.0.0.1")
 #   GATEWAY_HTTPS_PORT   default 443 (dev: 8443)
 #   GATEWAY_HTTP_PORT    default 80; plain HTTP there only redirects to HTTPS
+#   GATEWAY_PODS_PORT    default 8444: the pods origin for browser links (spec 13 §10.2)
 #   HUB_UPSTREAM         default hub:8080
+#   HUB_PODS_UPSTREAM    default hub:8082 (the hub's HUB_PODS_LISTEN_ADDR)
 #   PORTAL_UPSTREAM      default portal:80
 {
 	admin off
@@ -63,6 +65,12 @@
 		}
 	}
 
+	# Pod links live only on the pods origin (:8444). Without this the
+	# portal's SPA fallback would answer /p/... here with index.html.
+	handle /p/* {
+		respond 404
+	}
+
 	handle {
 		reverse_proxy {$PORTAL_UPSTREAM:portal:80}
 	}
@@ -77,6 +85,35 @@
 			wrap json
 			fields {
 				request>uri query {
+					replace token REDACTED
+				}
+			}
+		}
+	}
+}
+
+# The pods origin (spec 13 §10.2): https://<host>:8444/p/<podId>/<port>/...
+# goes to the hub's pods listener, which serves nothing else. Another port
+# makes it another origin, so pod pages can't use the hub session. Same
+# certificate as the main site. No /api here, ever.
+{$GATEWAY_HOST}:{$GATEWAY_PODS_PORT:8444} {
+	import tls-{$GATEWAY_TLS}
+
+	reverse_proxy {$HUB_PODS_UPSTREAM:hub:8082} {
+		flush_interval -1
+		stream_close_delay 5m
+	}
+
+	header -Server
+	# The ticket in /_hub/auth?ticket= is single use and expires in 60 s;
+	# redact it anyway.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					replace ticket REDACTED
 					replace token REDACTED
 				}
 			}

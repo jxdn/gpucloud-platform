@@ -3,6 +3,7 @@
 #
 #   kind cluster dev-edge-1 ──┐
 #   gateway (Caddy, internal CA, https://localhost:8443) ──> hub:8080, portal:80
+#           (and https://localhost:8444, the pods origin for browser links) ──> hub:8082
 #   hub ──> litellm:4000 (metered /ep calls) ──> hub:8081 ──> agent tunnel
 #   all on Docker network "kind"; the agent dials https://gateway:8443
 #
@@ -180,10 +181,12 @@ fi
 docker volume create "$GATEWAY_VOLUME" >/dev/null
 docker create --name "$GATEWAY_CONTAINER" --network "$DOCKER_NETWORK" \
 	-p "127.0.0.1:$GATEWAY_PORT:$GATEWAY_PORT" \
+	-p "127.0.0.1:$GATEWAY_PODS_PORT:$GATEWAY_PODS_PORT" \
 	-v "$GATEWAY_VOLUME:/data" \
 	-e GATEWAY_TLS=internal -e GATEWAY_HOST=localhost -e "GATEWAY_EXTRA_NAMES=gateway 127.0.0.1${DEV_GATEWAY_NAMES:+ $DEV_GATEWAY_NAMES}" \
 	-e "GATEWAY_HTTPS_PORT=$GATEWAY_PORT" -e GATEWAY_HTTP_PORT=8080 \
 	-e HUB_UPSTREAM=hub:8080 -e PORTAL_UPSTREAM=portal:80 \
+	-e "GATEWAY_PODS_PORT=$GATEWAY_PODS_PORT" -e HUB_PODS_UPSTREAM=hub:8082 \
 	--cap-drop ALL --cap-add NET_BIND_SERVICE \
 	"$GATEWAY_IMAGE" >/dev/null
 docker cp "$PLATFORM_DIR/deploy/gateway/Caddyfile" "$GATEWAY_CONTAINER:/etc/caddy/Caddyfile"
@@ -246,6 +249,8 @@ docker create --name "$HUB_CONTAINER" --network "$DOCKER_NETWORK" \
 	-e "HUB_PUBLIC_URL=$HUB_PUBLIC_URL" \
 	-e "HUB_AGENT_URL=$HUB_AGENT_URL" \
 	-e "HUB_INTERNAL_URL=$HUB_INTERNAL_URL" \
+	-e HUB_PODS_LISTEN_ADDR=:8082 \
+	-e "HUB_PODS_PUBLIC_URL=$HUB_PODS_PUBLIC_URL" \
 	-e HUB_AGENT_CA_FILE=/etc/gpucloud/ca.pem \
 	-e "HUB_AGENT_IMAGE=$AGENT_IMAGE" \
 	-e "HUB_MOCK_IMAGE=$MOCKLLM_IMAGE" \

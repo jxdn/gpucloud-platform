@@ -27,8 +27,11 @@ services:
       # The same port inside and outside, so https://<host>:<port> works from
       # the host, from this network and from a kind network (network alias).
       - "${GATEWAY_HTTPS_PORT:-443}:${GATEWAY_HTTPS_PORT:-443}"
+      # The pods origin for browser links (spec 13 §10.2); must be reachable like 443.
+      - "${GATEWAY_PODS_PORT:-8444}:${GATEWAY_PODS_PORT:-8444}"
     environment:
       GATEWAY_HTTPS_PORT: ${GATEWAY_HTTPS_PORT:-443}
+      GATEWAY_PODS_PORT: ${GATEWAY_PODS_PORT:-8444}
       GATEWAY_TLS: ${GATEWAY_TLS:?set GATEWAY_TLS in .env}
       GATEWAY_HOST: ${GATEWAY_HOST:?set GATEWAY_HOST in .env}
       GATEWAY_EXTRA_NAMES: ${GATEWAY_EXTRA_NAMES:-}
@@ -71,6 +74,10 @@ services:
       # empty = off. Its secrets (HUB_LITELLM_MASTER_KEY, HUB_LITELLM_KEY_SECRET,
       # HUB_UPSTREAM_KEY) are in .env.hub, written once by up.sh.
       HUB_LITELLM_URL: ${HUB_LITELLM_URL:-}
+      # Browser links to pods (spec 13 §10.2): the pods listener behind the
+      # gateway's :8444 site. :8082, as :8081 is the LiteLLM upstream listener.
+      HUB_PODS_LISTEN_ADDR: :8082
+      HUB_PODS_PUBLIC_URL: ${HUB_PODS_PUBLIC_URL:-https://${GATEWAY_HOST}:${GATEWAY_PODS_PORT:-8444}}
     volumes:
       - hub-data:/data
       - ./ca:/etc/gpucloud:ro

@@ -239,6 +239,32 @@ stop_bg "$pid"
 [[ "$out" == pf-ok ]] || fail "the forwarded port answered: $out"
 ok_step
 
+step "7b. browser link (spec 13 §10.2): the ticket sets a cookie on :8444 and the app answers; nothing else gets in"
+# httpd from step 7 still serves pf-ok on 8080.
+code=$(api_code "$ALICE" POST "/api/v1/pods/$A1_ID/links" -H 'Content-Type: application/json' -d '{"port":8080}')
+[[ "$code" == 201 ]] || fail "alice's link: $code $(head -c 200 "$E2E_DIR/api.out")"
+link=$(jq -r .url "$E2E_DIR/api.out")
+[[ "$link" == "$HUB_PODS_PUBLIC_URL/p/$A1_ID/8080/_hub/auth?ticket="* ]] || fail "link: ${link%%\?*}"
+jar="$E2E_DIR/link.jar"
+rm -f "$jar"
+code=$(hcurl -L -c "$jar" -b "$jar" -o "$E2E_DIR/link.out" -w '%{http_code}' --max-time 15 "$link" || true)
+[[ "$code" == 200 && "$(cat "$E2E_DIR/link.out")" == pf-ok ]] || fail "through the link: $code $(head -c 200 "$E2E_DIR/link.out")"
+grep -q "hubpod_${A1_ID}_8080" "$jar" || fail "no pod cookie in the jar"
+code=$(hcurl -o /dev/null -w '%{http_code}' -c "$jar" -b "$jar" "$link" || true)
+[[ "$code" == 404 ]] || fail "a used ticket: $code"
+code=$(hcurl -o /dev/null -w '%{http_code}' "$HUB_PODS_PUBLIC_URL/p/$A1_ID/8080/" || true)
+[[ "$code" == 404 ]] || fail "no cookie: $code"
+code=$(hcurl -o /dev/null -w '%{http_code}' -H "Cookie: hubpod_${A1_ID}_8080=forged.x" "$HUB_PODS_PUBLIC_URL/p/$A1_ID/8080/" || true)
+[[ "$code" == 404 ]] || fail "a forged cookie: $code"
+code=$(api_code "$BOB" POST "/api/v1/pods/$A1_ID/links" -H 'Content-Type: application/json' -d '{"port":8080}')
+[[ "$code" == 404 ]] || fail "bob's link to alice's pod: $code"
+code=$(hcurl -o /dev/null -w '%{http_code}' -b "$jar" "$HUB_PUBLIC_URL/p/$A1_ID/8080/" || true)
+[[ "$code" == 404 ]] || fail "the main origin served /p/: $code"
+code=$(hcurl -o /dev/null -w '%{http_code}' -H @"$(auth_header "$ALICE")" "$HUB_PODS_PUBLIC_URL/api/v1/auth/me" || true)
+[[ "$code" == 404 ]] || fail "the pods origin served /api: $code"
+rm -f "$jar"
+ok_step
+
 # --- 8-9. Owner isolation -------------------------------------------------------------
 step "8. bob can't reach alice's pod through the hub (404), nor /k8s (403)"
 for path in "/api/v1/pods/$A1_ID" "/api/v1/pods/$A1_ID/logs" "/api/v1/pods/$A1_ID/events"; do
