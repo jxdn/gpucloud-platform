@@ -453,7 +453,7 @@ One role chat runs at a time, so the tasks run **in this order**. The cut line f
 | **P2-0** Piped exec (briefed 2026-12-01) | Backend | hub, cli, platform | none | `/exec?tty=false` + the `{"type":"stdin_eof"}` frame → v5 `[255,0]`. hubctl uses them when stdin isn't a TTY. The e2e drops its `exit` workaround; `echo ok` gives rc 0 with no hang. Brief: `P2-0-piped-exec-brief.md` |
 | **P2-1** Billing v1: GPU + disk | Backend → Frontend | api, hub, cli, portal | P2-0 | §10.1. Versioned admin prices (GPU per model per hour, disk per GiB-month); a new disk ledger; cost by splitting at price changes and Asia/Singapore months; usage API, CSV export, monthly statements with billing codes; prices on offers, create and pod detail; `hubctl billing …`; portal "Usage & cost" page and admin prices. Tests per §10.1 |
 | **P2-2** Browser links (path-based, separate origin) | Agent engineer → Backend → Frontend; platform | agent, api, hub, portal, platform | P2-1, B5 | §10.2. **Agent:** `/svc/` serves hub-managed Services in `hub-u-*`, WebSocket included. **Hub:** a pods listener on its own origin, with tickets and per-pod cookies, proxying via the tunnel. **api:** `PodPort.PathMode`. **Jupyter:** base_url, allow_origin, trust_xheaders (token stays in env, §10.2). **Portal:** Open buttons. **Platform:** the second gateway port. Security tests from §10.2 |
-| **P2-3** SSH and VS Code | Backend → Frontend | api, hub, cli, portal | P2-2 | Account SSH public keys (`/api/v1/me/ssh-keys`, ≤ 10, ed25519 or rsa ≥ 3072). An init container copies a pinned static `dropbear` into an `emptyDir`; a wrapper starts it on port 2222, then execs the template command. `hubctl pod ssh`, `ssh-proxy` (ProxyCommand over the port-forward) and `ssh-config`. Portal: keys page and copyable lines. e2e: ssh `echo ok` on kind |
+| **P2-3** SSH and VS Code (CLI first) | Backend; portal later | api, hub, cli, platform | P2-2 | §10.4. A pinned `gpucloud-podtools` image (static dropbear + busybox) is copied by an init container into an `emptyDir`, and a `postStart` hook starts dropbear on 2222 as the container user. The host key lives on `/workspace`; no entrypoint change. `hubctl pod ssh` pushes the local public key over piped exec, then runs ssh through `ssh-proxy` (port-forward 2222). `ssh-config` gives VS Code a ProxyCommand. No hub key storage yet; the portal comes later. No agent change |
 | *cut line: round 1 ends here* | | | | |
 | P2-4 | (round 2) | | | Subdomain links `<port>-<podId>.pods.<host>`, once wildcard DNS and a certificate exist (one origin per pod; lifts the app limits in §10.2) |
 | P2-5 | (round 2) | | | Billing v2: per-cluster prices, invoices/credits, inference-token cost (spec 12); an optional user-chosen "stop after N h idle" to save money (opt-in, not enforced) |
@@ -545,6 +545,28 @@ The user's answers (2026-12-01):
    - **App limit:** an app that hard-codes absolute `/…` paths and has no base-path option won't work until P2-4. Document this in the portal and the docs.
 6. **Jupyter token:** it **stays in the pod env** for now. A Secret would need the agent to hold cluster-wide Secret permissions, or a bind-based Role per namespace. That's not worth it given the exposure analysis: only the owner and admins can read `hub-u-*`, and ingress comes only from hub-system. The move is deferred to P2-7. After the ticket auth, the hub redirects a Jupyter template's port 8888 to `/p/<podId>/8888/lab?token=<token>`.
 7. **Pods and hub-system:** the NetworkPolicy already allows ingress from hub-system (the agent).
+
+### 10.4 SSH and VS Code (P2-3), CLI first
+
+- **Tools:** with `HUB_POD_TOOLS_IMAGE` set (a pinned multi-arch image, built by us, holding static `dropbear`, `dropbearkey` and `busybox`), every pod gets:
+  - an init container (same securityContext as the main one) that copies them into an `emptyDir` mounted at `/hub/bin` (read-only in main);
+  - a second `emptyDir` at `/hub/ssh`;
+  - a main-container `postStart` exec: `/hub/bin/busybox sh /hub/bin/start-sshd || true`.
+  - The script makes `/hub/ssh/u` (mode 700, owned by the container user), creates the host key `/workspace/.hub-ssh/host_ed25519` if missing, so it's stable across restarts, and runs `dropbear -p 2222 -s -D /hub/ssh/u -r <hostkey> -P /hub/ssh/dropbear.pid`, which daemonizes.
+  - Unset → no SSH and no change to pods. Setting it re-renders pods, so running pods restart once.
+- **Port 2222** is reserved: api validation rejects declared ports of 2222. The hub's port-forward allows 2222 on any pod when tools are on.
+- **Keys without hub storage:**
+  - `hubctl pod ssh <pod>` reads the local public key (`-i key`, else `~/.ssh/id_ed25519.pub` or `id_rsa.pub`) and appends it, if missing, to `/hub/ssh/u/authorized_keys`. It does this through piped exec (`tty=false`, P2-0), with the script on stdin.
+  - Then it runs `ssh -o ProxyCommand='hubctl pod ssh-proxy <id>' -o HostKeyAlias=<id> <user>@<id>`.
+  - Keys live until the pod restarts and are re-pushed on every `hubctl pod ssh`.
+  - Account keys stored in the hub, and the portal pieces, come later.
+- **`hubctl pod ssh-proxy <pod>`:** stdio ↔ port-forward to 2222, using the P1-6 port-forward code with a local random port.
+- **`hubctl pod ssh-config <pod>`** prints a `Host <name>.gpucloud` block (ProxyCommand, HostKeyAlias, User) for VS Code Remote-SSH. The user first runs `hubctl pod ssh` once, which pushes the key.
+- **Login user:** `PodTemplate.User` (api): `jovyan` for Jupyter, `root` for the others. Custom images default to root; `--user` overrides.
+- **Limits:**
+  - needs the container user to have a passwd entry;
+  - a custom image with no `/workspace` write access gets a new host key on each start;
+  - dropbear runs inside the pod, so the pod's NetworkPolicy and the owner-or-admin exec/port-forward checks still apply.
 
 ### 10.3 Decisions for the user (recommended default first)
 
