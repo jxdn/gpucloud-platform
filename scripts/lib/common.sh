@@ -73,11 +73,13 @@ if local_build; then
 	AGENT_IMAGE=gpucloud-agent:dev
 	MOCKLLM_IMAGE=gpucloud-mockllm:dev
 	PORTAL_IMAGE=gpucloud-portal:dev
+	PODTOOLS_IMAGE=gpucloud-podtools:dev
 else
 	HUB_IMAGE="ghcr.io/jxdn/gpucloud-hub:$HUB_VERSION"
 	AGENT_IMAGE="ghcr.io/jxdn/gpucloud-agent:$AGENT_VERSION"
 	MOCKLLM_IMAGE="ghcr.io/jxdn/gpucloud-mockllm:$MOCKLLM_VERSION"
 	PORTAL_IMAGE="ghcr.io/jxdn/gpucloud-portal:$PORTAL_VERSION"
+	PODTOOLS_IMAGE="ghcr.io/jxdn/gpucloud-podtools:$PODTOOLS_VERSION"
 fi
 
 if [[ -t 1 ]]; then

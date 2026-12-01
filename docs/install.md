@@ -32,6 +32,7 @@ and deploys a first model. To try everything on a laptop without installing, use
 - Users and cluster nodes reach this machine on TCP 443 (or the port you pick). Clusters only need **outbound** HTTPS to
   the hub; nothing has to reach the clusters.
 - Users also reach TCP **8444** (`GATEWAY_PODS_PORT`): the pods origin for browser links to GPU pods (`https://<host>:8444/p/...`), with the same certificate as 443. Open it wherever 443 is open; cluster nodes don't need it. Apps that hard-code absolute `/...` paths and have no base-path setting don't work through these links yet; use `hubctl pod port-forward` for them.
+- SSH into GPU pods (`hubctl pod ssh`, VS Code Remote-SSH) needs no extra port: it runs through the hub's port-forward. Set `HUB_POD_TOOLS_IMAGE` in `.env` to the `gpucloud-podtools` image (pinned by digest); cluster nodes must be able to pull it. Setting or changing it restarts running pods once.
 - For Let's Encrypt certificates (`--tls acme`): a public DNS name for this machine and ports 80 and 443 open to the
   internet.
 

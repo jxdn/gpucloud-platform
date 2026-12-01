@@ -64,7 +64,7 @@ build_hubctl_at_ref() {
 # 1. Images and hubctl.
 if [[ "${SKIP_BUILD:-}" == 1 ]]; then
 	log "SKIP_BUILD=1: using the images already in Docker and the existing bin/hubctl"
-	for img in "$HUB_IMAGE" "$AGENT_IMAGE" "$MOCKLLM_IMAGE" "$PORTAL_IMAGE"; do
+	for img in "$HUB_IMAGE" "$AGENT_IMAGE" "$MOCKLLM_IMAGE" "$PORTAL_IMAGE" "$PODTOOLS_IMAGE"; do
 		docker image inspect "$img" >/dev/null 2>&1 || die "image $img is missing: run without SKIP_BUILD"
 	done
 	[[ -x "$HUBCTL" ]] || die "$HUBCTL is missing: run without SKIP_BUILD"
@@ -78,11 +78,19 @@ elif local_build; then
 		build_image_at_ref gpucloud-agent Dockerfile.agent "$AGENT_IMAGE"
 		build_image_at_ref gpucloud-agent Dockerfile.mockllm "$MOCKLLM_IMAGE"
 		build_image_at_ref gpucloud-portal Dockerfile "$PORTAL_IMAGE"
+		if git -C "$WORKSPACE_DIR/gpucloud-hub" cat-file -e "$BUILD_REF:Dockerfile.podtools" 2>/dev/null; then
+			build_image_at_ref gpucloud-hub Dockerfile.podtools "$PODTOOLS_IMAGE"
+		else
+			log "gpucloud-hub@$BUILD_REF has no Dockerfile.podtools: pods get no SSH"
+			PODTOOLS_IMAGE=""
+		fi
 		build_hubctl_at_ref
 	else
 		log "building images from the sibling repos (make image-load) ..."
 		make -s -C "$WORKSPACE_DIR/gpucloud-hub" image-load >"$DEV_DIR/build-hub.log" 2>&1 ||
 			die "hub image build failed, see $DEV_DIR/build-hub.log"
+		make -s -C "$WORKSPACE_DIR/gpucloud-hub" image-load-podtools >"$DEV_DIR/build-podtools.log" 2>&1 ||
+			die "pod tools image build failed, see $DEV_DIR/build-podtools.log"
 		make -s -C "$WORKSPACE_DIR/gpucloud-agent" image-load >"$DEV_DIR/build-agent.log" 2>&1 ||
 			die "agent image build failed, see $DEV_DIR/build-agent.log"
 		make -s -C "$WORKSPACE_DIR/gpucloud-portal" image-load >"$DEV_DIR/build-portal.log" 2>&1 ||
@@ -94,7 +102,7 @@ elif local_build; then
 	ok "images $HUB_IMAGE, $AGENT_IMAGE, $MOCKLLM_IMAGE, $PORTAL_IMAGE and bin/hubctl built"
 else
 	log "pulling release images from versions.env ..."
-	for img in "$HUB_IMAGE" "$AGENT_IMAGE" "$MOCKLLM_IMAGE" "$PORTAL_IMAGE"; do
+	for img in "$HUB_IMAGE" "$AGENT_IMAGE" "$MOCKLLM_IMAGE" "$PORTAL_IMAGE" "$PODTOOLS_IMAGE"; do
 		docker pull -q "$img" >/dev/null
 	done
 	need_tools go
@@ -117,9 +125,12 @@ chmod 0600 "$KUBECONFIG_FILE"
 # The hub's mock pod template image (busybox) too: Docker Hub pulls from
 # inside kind can time out.
 docker image inspect "$POD_MOCK_IMAGE" >/dev/null 2>&1 || docker pull -q "$POD_MOCK_IMAGE" >/dev/null
-kind load docker-image --name "$CLUSTER_NAME" "$AGENT_IMAGE" "$MOCKLLM_IMAGE" "$POD_MOCK_IMAGE" >"$DEV_DIR/kind-load.log" 2>&1 ||
+# The pod tools image (SSH in pods) when there is one.
+load_images=("$AGENT_IMAGE" "$MOCKLLM_IMAGE" "$POD_MOCK_IMAGE")
+[[ -n "$PODTOOLS_IMAGE" ]] && load_images+=("$PODTOOLS_IMAGE")
+kind load docker-image --name "$CLUSTER_NAME" "${load_images[@]}" >"$DEV_DIR/kind-load.log" 2>&1 ||
 	die "kind load failed, see $DEV_DIR/kind-load.log"
-ok "loaded $AGENT_IMAGE, $MOCKLLM_IMAGE and ${POD_MOCK_IMAGE%%@*} into $CLUSTER_NAME"
+ok "loaded $AGENT_IMAGE, $MOCKLLM_IMAGE, ${POD_MOCK_IMAGE%%@*} and ${PODTOOLS_IMAGE:-no pod tools} into $CLUSTER_NAME"
 
 # 3. Every container is recreated from the current images; volumes are kept.
 docker rm -f "$GATEWAY_CONTAINER" "$HUB_CONTAINER" "$PORTAL_CONTAINER" \
@@ -254,6 +265,7 @@ docker create --name "$HUB_CONTAINER" --network "$DOCKER_NETWORK" \
 	-e HUB_AGENT_CA_FILE=/etc/gpucloud/ca.pem \
 	-e "HUB_AGENT_IMAGE=$AGENT_IMAGE" \
 	-e "HUB_MOCK_IMAGE=$MOCKLLM_IMAGE" \
+	-e "HUB_POD_TOOLS_IMAGE=$PODTOOLS_IMAGE" \
 	-e HUB_ENABLE_MOCK_RUNTIME=true \
 	-e "HUB_TRUSTED_PROXIES=$trusted" \
 	--cap-drop ALL \

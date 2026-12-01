@@ -567,6 +567,11 @@ The user's answers (2026-12-01):
   - needs the container user to have a passwd entry;
   - a custom image with no `/workspace` write access gets a new host key on each start;
   - dropbear runs inside the pod, so the pod's NetworkPolicy and the owner-or-admin exec/port-forward checks still apply.
+- **As built (reviewed 2026-12-01):**
+  - dropbear carries a one-line patch: its parent-directory permission walk stops at the `-D` directory. `/hub/ssh/u` must still be owned by the user or root and not group/other-writable. An emptyDir root is always 0777, so unpatched dropbear refuses every login. The init container also makes `/hub/ssh` sticky (1777). Safe because the emptyDir is pod-local and every process in a pod belongs to its owner. Re-check that the patch applies on each dropbear bump (ADR 0002).
+  - The container port is named `hub-ssh` (a user port may be called `ssh`). The ssh host and HostKeyAlias are `hubctl-<podId>`; the `ssh-config` block is `Host hubctl-<name>`.
+  - `ssh-proxy --key <pub>` re-pushes the key on each connect, so VS Code survives pod restarts. `ssh-config` emits it.
+  - Custom templates have no `User`: hubctl asks for `--user`.
 
 ### 10.3 Decisions for the user (recommended default first)
 

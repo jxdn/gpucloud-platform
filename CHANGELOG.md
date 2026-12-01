@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- P2-3, SSH into pods (spec 13 §10.4): `versions.env` `PODTOOLS_VERSION`; dev-up builds
+  `gpucloud-podtools:dev` (`make image-load-podtools` in gpucloud-hub; at a `BUILD_REF` without
+  `Dockerfile.podtools`, pods get no SSH), loads it into kind and sets `HUB_POD_TOOLS_IMAGE` on
+  the hub. compose passes `HUB_POD_TOOLS_IMAGE` (empty = off; `.env.example` and install.md
+  say how). ADR 0002 pins alpine 3.23.8 (build stage) and the dropbear 2026.94 source.
+  `e2e-pods.sh` steps 7c (`hubctl pod ssh` as root with a new key, host key recorded under
+  `hubctl-<podId>` and checked again, key added once, bob refused, `ssh-config`) and 15b (after
+  a restart: same host key, key added again).
 - P2-2b, browser links to pods (spec 13 §10.2): the gateway gets a second site,
   `<host>:8444` (`GATEWAY_PODS_PORT`), with the same certificate, proxied to the hub's pods
   listener (`HUB_PODS_UPSTREAM`, default `hub:8082`; ticket and token query values redacted

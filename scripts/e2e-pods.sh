@@ -266,6 +266,34 @@ rm -f "$jar"
 ok_step
 
 # --- 8-9. Owner isolation -------------------------------------------------------------
+step "7c. ssh (spec 13 §10.4): hubctl pod ssh adds a key and runs a command through the hub"
+if ! command -v ssh >/dev/null || ! command -v ssh-keygen >/dev/null; then
+	fail "ssh and ssh-keygen are needed on this machine"
+fi
+jq -e '.initContainers[0].name == "hub-tools"' <<<"$spec" >/dev/null ||
+	fail "a1 has no hub-tools init container: is HUB_POD_TOOLS_IMAGE set on the hub (dev-up sets it)?"
+rm -f "$E2E_DIR/ssh-key" "$E2E_DIR/ssh-key.pub" "$E2E_DIR/known_hosts"
+ssh-keygen -q -t ed25519 -N '' -C e2e -f "$E2E_DIR/ssh-key" || fail "ssh-keygen failed"
+# A temporary known_hosts: the first run records the pod's host key under
+# hubctl-<podId>, later runs must match it (StrictHostKeyChecking=yes).
+pod_ssh() {
+	as "$ALICE" pod ssh a1 -i "$E2E_DIR/ssh-key" -- -o "UserKnownHostsFile=$E2E_DIR/known_hosts" \
+		-o "StrictHostKeyChecking=$1" -o BatchMode=yes -o ConnectTimeout=30 'echo ssh-ok; id -u' 2>"$E2E_DIR/ssh.err"
+}
+out=$(pod_ssh accept-new) || fail "pod ssh failed: $(tail -5 "$E2E_DIR/ssh.err")"
+[[ "$out" == $'ssh-ok\n0' ]] || fail "pod ssh printed: ${out:0:300}"
+grep -q "^hubctl-$A1_ID " "$E2E_DIR/known_hosts" || fail "known_hosts has no hubctl-$A1_ID entry"
+out=$(pod_ssh yes) || fail "the second pod ssh failed: $(tail -5 "$E2E_DIR/ssh.err")"
+[[ "$out" == $'ssh-ok\n0' ]] || fail "the second pod ssh printed: ${out:0:300}"
+pexec "$ALICE" a1 'grep -c hubctl /hub/ssh/u/authorized_keys'
+[[ "$PEXEC_OUT" == 1 ]] || fail "the key should be added once, authorized_keys has: ${PEXEC_OUT:0:100}"
+# Bob gets 404 for a1.
+expect_fail 'no pod|not yours|404' as "$BOB" pod ssh-proxy "$A1_ID" </dev/null
+as "$ALICE" pod ssh-config a1 -i "$E2E_DIR/ssh-key" | grep -q "ProxyCommand .*pod ssh-proxy $A1_ID --key " ||
+	fail "pod ssh-config has no ProxyCommand"
+log "  ssh as root through the hub; host key recorded as hubctl-$A1_ID and checked again; key added once"
+ok_step
+
 step "8. bob can't reach alice's pod through the hub (404), nor /k8s (403)"
 for path in "/api/v1/pods/$A1_ID" "/api/v1/pods/$A1_ID/logs" "/api/v1/pods/$A1_ID/events"; do
 	code=$(api_code "$BOB" GET "$path")
@@ -369,6 +397,11 @@ new_pod() {
 wait_until 120 "a new pod for a1" new_pod || fail "the pod UID did not change"
 wait_phase "$ALICE" a1 Running
 [[ "$(kc -n "$NS" get pod "$A1_ID-0" -o jsonpath='{.spec.nodeName}')" == "$old_node" ]] || fail "a1 moved to another node"
+ok_step
+
+step "15b. ssh after the restart: the host key (on the disk) is unchanged and the key is added again"
+out=$(pod_ssh yes) || fail "pod ssh after the restart failed: $(tail -5 "$E2E_DIR/ssh.err")"
+[[ "$out" == $'ssh-ok\n0' ]] || fail "pod ssh after the restart printed: ${out:0:300}"
 ok_step
 
 step "16. ledger: a1 has GPU seconds"

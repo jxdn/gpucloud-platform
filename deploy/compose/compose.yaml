@@ -77,6 +77,8 @@ services:
       # Browser links to pods (spec 13 §10.2): the pods listener behind the
       # gateway's :8444 site. :8082, as :8081 is the LiteLLM upstream listener.
       HUB_PODS_LISTEN_ADDR: :8082
+      # SSH in GPU pods (spec 13 §10.4): the gpucloud-podtools image by digest; empty = off.
+      HUB_POD_TOOLS_IMAGE: ${HUB_POD_TOOLS_IMAGE:-}
       HUB_PODS_PUBLIC_URL: ${HUB_PODS_PUBLIC_URL:-https://${GATEWAY_HOST}:${GATEWAY_PODS_PORT:-8444}}
     volumes:
       - hub-data:/data
