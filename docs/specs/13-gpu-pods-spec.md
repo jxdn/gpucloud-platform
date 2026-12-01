@@ -471,7 +471,7 @@ The user's answers (2026-12-01):
 - **Config:** `HUB_BILLING_CURRENCY` (default `USD`) and `HUB_BILLING_TIMEZONE` (default `Asia/Singapore`). One currency hub-wide.
 - **Prices:** table `billing_prices(id, kind, model, price_micros, effective_from, created_by, created_at)`.
   - `kind`: `gpu` (per GPU-hour, `model` = A40|H100|H200|B200) or `disk` (per GiB-month, `model` empty).
-  - Admin only: `GET /api/v1/billing/prices` (current prices plus history) and `POST /api/v1/billing/prices` (adds a row with `effective_from` now or later; it may not be in the past).
+  - `GET /api/v1/billing/prices`: current and upcoming prices for every signed-in role, because the create form needs the disk price; the full history for admins only. `POST /api/v1/billing/prices` is admin only. It adds a row with `effective_from` now or later; it may not be in the past, with 1 minute of slack.
   - Rows are never edited or deleted. Each change records the event `billing.price_changed`.
   - No price in effect → cost 0, with `unpriced: true` on the line. So time before prices were set is free, and nothing is backfilled.
 - **GPU ledger:** the existing `pod_gpu_intervals` (§5.6). Cost = gpus × seconds × the GPU price of the pod's model in effect at each moment.
@@ -483,7 +483,9 @@ The user's answers (2026-12-01):
   - **Size:** the requested `diskGiB` (immutable in P1; a future resize closes and reopens the interval). local-path ignores the size, but the requested size is still what's billed.
   - On migration, open intervals for existing pods that are present at the next report. No history before that.
   - Cost = GiB × seconds / (730 × 3600) × the disk price per GiB-month in effect. A fixed **730-hour month**, as cloud providers use, so the price per GiB-hour doesn't change with month length.
-- **Splitting:** each interval is split at price changes and at month boundaries in the billing time zone. Open intervals count up to now. Keep micros internally and round half up to cents per statement line.
+- **Splitting:** each interval is split at price changes and at month boundaries in the billing time zone. Open intervals count up to now. Keep micros internally.
+  - **The statement is authoritative:** per user, GPU and disk are each rounded half up to cents, and the total is their sum.
+  - The CSV carries exact micro amounts, so finance can re-sum without drift.
 - **Billing code:** `users.billing_code` (optional, ≤ 64 printable characters), set by admins in the users API and page.
   - The current value goes into statements and exports.
   - Changing it records `auth.user_updated`.
