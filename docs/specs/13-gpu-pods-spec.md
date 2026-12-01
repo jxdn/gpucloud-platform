@@ -451,31 +451,62 @@ One role chat runs at a time, so the tasks run **in this order**. The cut line f
 | Task | Owner (in order) | Repos | Depends on | Acceptance |
 |---|---|---|---|---|
 | **P2-0** Piped exec (briefed 2026-12-01) | Backend | hub, cli, platform | none | `/exec?tty=false` + the `{"type":"stdin_eof"}` frame → v5 `[255,0]`. hubctl uses them when stdin isn't a TTY. The e2e drops its `exit` workaround; `echo ok` gives rc 0 with no hang. Brief: `P2-0-piped-exec-brief.md` |
-| **P2-1** Billing v1: prices, cost, usage page, export | Backend → Frontend | api, hub, cli, portal | P2-0, B1–B3 | §10.1. Admin GPU prices per model (versioned); cost per interval; `GET /api/v1/pods/usage` with cost; CSV export; monthly statement per user; prices shown on offers and on the create summary; `hubctl pod usage`; portal "GPU usage & cost" page. Tests: interval × price-change splitting, month boundaries in the billing time zone, open intervals counted to now, rounding |
+| **P2-1** Billing v1: GPU + disk | Backend → Frontend | api, hub, cli, portal | P2-0 | §10.1. Versioned admin prices (GPU per model per hour, disk per GiB-month); a new disk ledger; cost by splitting at price changes and Asia/Singapore months; usage API, CSV export, monthly statements with billing codes; prices on offers, create and pod detail; `hubctl billing …`; portal "Usage & cost" page and admin prices. Tests per §10.1 |
 | **P2-2** Browser links (path-based, separate origin) | Agent engineer → Backend → Frontend; platform | agent, api, hub, portal, platform | P2-1, B5 | §10.2. **Agent:** `/svc/` serves hub-managed Services in `hub-u-*`, WebSocket included. **Hub:** a pods listener on its own origin, with tickets and per-pod cookies, proxying via the tunnel. **api:** `PodPort.PathMode`. **Jupyter:** base_url + token in a Secret. **Portal:** Open buttons. **Platform:** the second gateway port. Security tests from §10.2 |
 | **P2-3** SSH and VS Code | Backend → Frontend | api, hub, cli, portal | P2-2 | Account SSH public keys (`/api/v1/me/ssh-keys`, ≤ 10, ed25519 or rsa ≥ 3072). An init container copies a pinned static `dropbear` into an `emptyDir`; a wrapper starts it on port 2222, then execs the template command. `hubctl pod ssh`, `ssh-proxy` (ProxyCommand over the port-forward) and `ssh-config`. Portal: keys page and copyable lines. e2e: ssh `echo ok` on kind |
 | *cut line: round 1 ends here* | | | | |
 | P2-4 | (round 2) | | | Subdomain links `<port>-<podId>.pods.<host>`, once wildcard DNS and a certificate exist (one origin per pod; lifts the app limits in §10.2) |
-| P2-5 | (round 2) | | | Billing v2: disk price for stopped pods (if B2 changes), per-cluster prices, invoices/credits, inference-token cost (spec 12); an optional user-chosen "stop after N h idle" to save money (opt-in, not enforced) |
+| P2-5 | (round 2) | | | Billing v2: per-cluster prices, invoices/credits, inference-token cost (spec 12); an optional user-chosen "stop after N h idle" to save money (opt-in, not enforced) |
 | P2-6 | (round 2) | | | GPU model list as an admin setting; compute-capability and driver filters |
 | P2-7 | (round 2) | | | On-start script; account env/secrets; private registry auth; user templates; recycle; pre-pull + "cached" badge; `hubctl pod cp`; NetworkPolicy self-test; `hostUsers: false` |
 
-### 10.1 Billing v1 (P2-1): what a first version needs
+### 10.1 Billing v1 (P2-1): GPU and disk
 
-- **Prices:** table `gpu_prices(model, price_micros_per_gpu_hour, currency, effective_from, created_by)`.
-  - Admin-only `GET/PUT /api/v1/pods/prices`. A PUT adds a new row effective now (or at a future time); history is never rewritten.
-  - One currency hub-wide (B1). A model without a price shows "no price set", and its cost is 0, flagged in the export.
-  - Each change records an event `billing.price_changed`.
-- **What's charged:** only GPU-hours from the existing `pod_gpu_intervals` (from GPU bound until gone, U7). CPU and RAM are bundled per GPU (§5.3). The disk of stopped pods is free in v1 (B2).
-  - Cost = Σ gpus × seconds × price in effect at each moment. Split intervals at price changes and at period boundaries.
-  - Keep micros internally and round to cents per statement line.
-- **Periods:** calendar months in the billing time zone (B1).
-  - `GET /api/v1/pods/usage?from=&to=&by=day|month|user|model|cluster|pod` returns GPU-seconds and cost. The owner gets their own; an admin gets everyone's, or `?user=`.
-  - `GET /api/v1/pods/usage/export.csv` returns one row per pod per period: user, billing code (B3), pod ID/name, cluster, model, GPUs, start, end, GPU-hours, unit price, cost, currency.
-- **Statement:** `GET /api/v1/pods/statements?month=YYYY-MM` gives per-user totals for that month (admin), or your own. The month is final after it ends: intervals still open roll into the next month.
-- **Visible price:** offers and the create summary show `≈ <price> /h` (gpus × price). Pod detail shows the cost so far.
-- **CLI and portal:** `hubctl pod usage [--from --to --by --user] [-o csv]` and `hubctl pod prices [set MODEL PRICE]` (admin). A portal "GPU usage & cost" page, reusing spec 12's usage page layout, plus a prices form in admin settings.
-- **Ledger correctness is now money:** P2-1 adds tests for every interval close rule (§5.6), hub restart while pods run, agent disconnect (intervals stay open; the GPU is still held), and cluster delete.
+The user's answers (2026-12-01):
+- B1: **USD**, calendar months with month boundaries in **Asia/Singapore**;
+- B2: **charge disk too**;
+- B3: an optional **billing code** per user;
+- B4: GPU charged **from bound**, image pull included.
+
+- **Config:** `HUB_BILLING_CURRENCY` (default `USD`) and `HUB_BILLING_TIMEZONE` (default `Asia/Singapore`). One currency hub-wide.
+- **Prices:** table `billing_prices(id, kind, model, price_micros, effective_from, created_by, created_at)`.
+  - `kind`: `gpu` (per GPU-hour, `model` = A40|H100|H200|B200) or `disk` (per GiB-month, `model` empty).
+  - Admin only: `GET /api/v1/billing/prices` (current prices plus history) and `POST /api/v1/billing/prices` (adds a row with `effective_from` now or later; it may not be in the past).
+  - Rows are never edited or deleted. Each change records the event `billing.price_changed`.
+  - No price in effect → cost 0, with `unpriced: true` on the line. So time before prices were set is free, and nothing is backfilled.
+- **GPU ledger:** the existing `pod_gpu_intervals` (§5.6). Cost = gpus × seconds × the GPU price of the pod's model in effect at each moment.
+- **Disk ledger (new):** table `pod_disk_intervals(id, pod_id, owner_id, cluster_id, size_gib, started_at, ended_at)`, with at most one open interval per pod.
+  - **Opens** at the first agent report whose `presentPodIds` includes the pod. A PVC-only pod counts as present (P1-2), so the PVC exists. `started_at` is the report time.
+  - **Closes** when the pod is absent from `presentPodIds` (PVC and StatefulSet gone after the destroy tombstone), when the pod row is hard-deleted, or when the cluster is deleted.
+  - An agent disconnect leaves the interval open, because the disk still exists.
+  - Running or stopped makes no difference. Orphaned pods (D8) keep accruing for their owner until an admin destroys them, so the admin All pods view shows the accruing disk cost.
+  - **Size:** the requested `diskGiB` (immutable in P1; a future resize closes and reopens the interval). local-path ignores the size, but the requested size is still what's billed.
+  - On migration, open intervals for existing pods that are present at the next report. No history before that.
+  - Cost = GiB × seconds / (730 × 3600) × the disk price per GiB-month in effect. A fixed **730-hour month**, as cloud providers use, so the price per GiB-hour doesn't change with month length.
+- **Splitting:** each interval is split at price changes and at month boundaries in the billing time zone. Open intervals count up to now. Keep micros internally and round half up to cents per statement line.
+- **Billing code:** `users.billing_code` (optional, ≤ 64 printable characters), set by admins in the users API and page.
+  - The current value goes into statements and exports.
+  - Changing it records `auth.user_updated`.
+- **API:**
+  - `GET /api/v1/billing/usage?from=&to=&by=day|month|user|model|cluster|pod&kind=gpu|disk` gives quantities (GPU-hours, GiB-months) and cost. The owner gets their own; an admin gets everyone's, or `?user=`.
+  - `GET /api/v1/billing/usage/export.csv` has one row per pod per month per kind: month, user, billing code, pod ID, pod name, cluster, kind, model, GPUs or GiB, start, end, quantity, unit price, cost, currency, unpriced.
+  - `GET /api/v1/billing/statements?month=YYYY-MM` gives per-user totals (GPU, disk, total) with the billing code. Admins see everyone; others see their own.
+  - A month is final once it has ended in the billing time zone. Open intervals continue into the next month.
+- **Visible price:**
+  - offers show `≈ $/h` per GPU;
+  - the create summary shows `gpus × GPU price + disk GiB × disk price/730 per hour`, plus "disk is charged while the pod exists, even when stopped";
+  - pod detail shows the cost so far (GPU + disk);
+  - Stop's confirm text says the disk keeps being charged until Destroy.
+- **CLI:** `hubctl billing usage [--from --to --by --kind --user] [-o csv]`, `hubctl billing statement [--month]`, `hubctl billing prices [set gpu MODEL PRICE | set disk PRICE] [--from]` (admin), and `hubctl user update --billing-code`.
+- **Portal:**
+  - a "Usage & cost" page (GPU and disk; reuses spec 12's usage page layout) with CSV export;
+  - admin: a prices form with history, a billing code on the users page, and a statements view per month.
+- **Tests (the ledger is money now):**
+  - every GPU interval close rule (§5.6) and every disk open/close rule;
+  - hub restart while pods run; agent disconnect;
+  - cluster delete; destroy → close after the PVC is gone;
+  - splitting at price changes and at Asia/Singapore month boundaries (including the UTC 16:00 boundary);
+  - the 730-hour proration; unpriced lines; rounding; viewer/user/admin scopes.
 
 ### 10.2 Browser links (P2-2): path-based on a separate origin
 
@@ -512,8 +543,8 @@ One role chat runs at a time, so the tasks run **in this order**. The cut line f
 
 | # | Question | Recommended default |
 |---|---|---|
-| B1 | Currency and billing month | **SGD**, calendar months in **Asia/Singapore** |
-| B2 | Charge for the disk of stopped pods? | **Not in v1** (GPU-hours only; CPU/RAM included). Add a per-GiB-month price in v2 if idle disks pile up |
-| B3 | A billing code (WBS / cost centre) per user in the export | **Yes**, an optional field set by admins, e.g. for NUS grant charging |
-| B4 (U7) | Charge from GPU bound, including the image pull | **Yes** (the GPU is held). Template images are pinned and can be pre-pulled later (P2-7) to keep pulls short |
+| B1 | Currency and billing month | **Answered:** USD; calendar months, with boundaries in Asia/Singapore |
+| B2 | Charge for disk? | **Answered:** yes, per GiB-month from the requested size while the PVC exists, running or stopped (§10.1) |
+| B3 | Billing code per user | **Answered:** yes, optional, set by admins, in statements and CSV |
+| B4 (U7) | Charge GPU from bound, image pull included | **Answered:** yes |
 | B5 | The second gateway port for pod links | **8444** on the same host. NUS IT must open it on the staging firewall, as for 443 |
