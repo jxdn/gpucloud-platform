@@ -399,8 +399,8 @@ The catalog is code, like `runtimes.go`. Digests are pinned and verified in P1-3
 | Phase | Content |
 |---|---|
 | **P1 (MVP)** | `user` role; per-user namespaces + RBAC; GPU inventory; offers for the four models with filters; templates; create, stop, start, restart, destroy (tombstones); status; browser terminal; logs; events; `hubctl pod` incl. port-forward; cluster pod settings; GPU-hour ledger (recorded); orphaned pods; fake-GPU e2e on kind; docs (cluster requirements, security model) |
-| **P2** | Plan and order: §10. Browser links to pod HTTP ports (Jupyter, ComfyUI, …) on per-pod subdomains `p-<id>.<host>` with their own origin (wildcard certificate: on-demand TLS or the internal CA); SSH via `hubctl pod ssh` / VS Code ProxyCommand; GPU-hour usage page; per-user quotas (ResourceQuota in the user namespace + hub checks); idle and failed auto-stop; GPU model list as an admin setting; on-start script; private registry auth; user templates; account env/secrets; `hubctl pod cp`; recycle (re-pull); NetworkPolicy self-test badge; `hostUsers: false` where supported; pre-pull DaemonSet and a "cached" badge; compute-capability and driver filters; max lifetime; Jupyter token in a Secret (envFrom) instead of the StatefulSet env |
-| **P3** | Prices per GPU model and cost reports (or the OpenCost add-on); GPU utilisation per pod (DCGM add-on); snapshots / save as template; volumes; disk resize; free-disk filter from `CSIStorageCapacity`; MIG slices; automatic scheduling across clusters ("any cluster"); reservations; interruptible low-priority pods; **a vcluster per user** (add-on, ADR 0004: the user's own virtual Kubernetes inside their `hub-u-<id>` namespace, with kubectl through the hub; planned) |
+| **P2** | Plan and order: §10 (revised 2026-12-01: quotas and auto-stop dropped; billing v1 moved in from P3). Original list: Browser links to pod HTTP ports (Jupyter, ComfyUI, …) on per-pod subdomains `p-<id>.<host>` with their own origin (wildcard certificate: on-demand TLS or the internal CA); SSH via `hubctl pod ssh` / VS Code ProxyCommand; GPU-hour usage page; per-user quotas (ResourceQuota in the user namespace + hub checks); idle and failed auto-stop; GPU model list as an admin setting; on-start script; private registry auth; user templates; account env/secrets; `hubctl pod cp`; recycle (re-pull); NetworkPolicy self-test badge; `hostUsers: false` where supported; pre-pull DaemonSet and a "cached" badge; compute-capability and driver filters; max lifetime; Jupyter token in a Secret (envFrom) instead of the StatefulSet env |
+| **P3** | Cost reports beyond billing v1 (or the OpenCost add-on); GPU utilisation per pod (DCGM add-on); snapshots / save as template; volumes; disk resize; free-disk filter from `CSIStorageCapacity`; MIG slices; automatic scheduling across clusters ("any cluster"); reservations; interruptible low-priority pods; **a vcluster per user** (add-on, ADR 0004: the user's own virtual Kubernetes inside their `hub-u-<id>` namespace, with kubectl through the hub; planned) |
 
 ## 8. Tasks for P1
 
@@ -434,32 +434,86 @@ The catalog is code, like `runtimes.go`. Digests are pinned and verified in P1-3
 | D11 | When GPU-hours count | **From GPU bound** (scheduled, including image pull, because others can't use the GPU) until the pod is gone. `runningAt` is recorded too. |
 | D12 | Local fake-GPU e2e | Needs `fs.inotify.max_user_instances` ≥ 512 on the Docker host when several kind/k3d clusters run (docs/install.md troubleshooting). CI isn't affected |
 
-## 10. P2 plan (drafted 2026-12-01; decisions U1–U7 pending with the user)
+## 10. P2 plan (revised 2026-12-01 with the user's answers)
 
-One role chat runs at a time, so the tasks run **in this order**. The **cut line** falls after P2-5, the round the user gets first. P2-6 onwards is round 2, to be planned after round 1 ships. Each task gets a full brief when it starts.
+**User decisions (2026-12-01):**
+- Links: path-based for now; subdomains later.
+- No quotas and no auto-stop: users are charged instead, so billing moves up from P3.
+- U5: stop pods on a role change to viewer (already in P1).
+- Unanswered, so the defaults stand:
+  - U4: SSH is in, as the last task;
+  - U6: egress blocked by default;
+  - U7: GPU-hours count from when the GPU is bound.
+- The old P2-3 (auto-stop) and P2-4 (quotas) are **dropped**.
+
+One role chat runs at a time, so the tasks run **in this order**. The cut line falls after P2-3. Each task gets a full brief when it starts.
 
 | Task | Owner (in order) | Repos | Depends on | Acceptance |
 |---|---|---|---|---|
-| **P2-0** Piped exec | Backend | hub, cli, platform | none | **Problem:** `echo cmd \| hubctl pod exec` hangs. **Fix:** `GET /pods/{id}/exec?tty=false` opens the upstream with `tty=false` (no resize; stdout and stderr both stay binary output). A new control frame `{"type":"stdin_eof"}` → channel 255 `[0]` (close stdin). hubctl uses `tty=false` plus `stdin_eof` when stdin isn't a terminal, and stops sending `^D`. The e2e drops its explicit-`exit` workaround. The exit code still comes through. The browser terminal is unchanged |
-| **P2-1** GPU-hours usage page | Backend → Frontend | api, hub, cli, portal | P2-0 | `GET /api/v1/pods/usage?from=&to=&by=day\|user\|model\|cluster` and `export.csv`, computed from `pod_gpu_intervals` (open intervals counted up to now; D11). Owner sees their own usage, admin sees everyone's. `hubctl pod usage`, mirroring `hubctl usage` flags. A portal "GPU hours" page under GPU pods, reusing the spec 12 usage page layout. Table tests for interval splitting at day boundaries |
-| **P2-2** Browser links to pod HTTP ports | Agent engineer → Backend → Frontend; platform docs | agent, hub, portal, platform | P2-1, **U1** | Hosts: `<port>-<podId>.<podsDomain>`, e.g. `8888-pod-k3jax2m4pq.pods.<host>`, each with its own origin. **Agent:** `/svc/` also serves hub-managed Services in `hub-u-*` namespaces (label check), including WebSocket. **Hub:** `POST /pods/{id}/links?port=` (owner or admin; port must be declared; `pod.admin_access` when an admin isn't the owner) returns a 60-second one-time ticket. `https://<link host>/_hub/auth?ticket=` sets a host-only cookie (HttpOnly, Secure, SameSite=Lax, 12 h) and redirects to `/`. The hub then proxies HTTP and WebSocket via the tunnel to `/svc/hub-u-<owner>/<podId>/<port>/`. Hub cookies and `Authorization` are never forwarded to the pod. **Jupyter:** the token moves to a Secret (`envFrom`) as part of this task, and Open links add `?token=`. **Portal:** an "Open" button per declared port. **Platform:** wildcard DNS and certificate docs per U1. Tests: another user's ticket or cookie gets 404; a portal cookie isn't valid on a link host; Jupyter kernel WebSocket works on kind |
-| **P2-3** Auto-stop: idle, failed, max lifetime | Agent engineer → Backend → Frontend | api, agent, hub, portal | P2-2, **U3** | **Agent:** if the GPU Operator's `dcgm-exporter` Service exists, scrape `DCGM_FI_DEV_GPU_UTIL` per pod (by pod/namespace labels) and report `gpuUtilPercent` per pod status. **Hub:** stops a pod (desired=stopped, event `pod.auto_stopped` with the reason) when: (a) idle: util < 5 % **and** no hub session (exec, link, port-forward, ssh) for the cluster's idle timeout; (b) Failed for 30 min; (c) older than the cluster's max lifetime. Without dcgm-exporter, idle-stop is off for that cluster and the pod settings show why. Cluster pod settings get `idleStopMinutes`, `maxLifetimeHours` and `failedStopMinutes`. The portal shows "stops in …". Table tests for each rule |
-| **P2-4** Quotas | Backend → Agent engineer → Frontend | api, hub, agent, portal, cli | P2-3, **U2** | Per-role defaults plus a per-user override (admin): max GPUs in desired-running pods, max pods, max total disk GiB. Create and start answer 409 `quota_exceeded` with the numbers. A ResourceQuota is rendered in `hub-u-<id>` (`requests.nvidia.com/gpu`, `requests.storage`, `count/statefulsets.apps`) as defence in depth; the guard allows ResourceQuota there. Admin users page: a quota column and edit; offers/create show "you can use N more GPUs" |
-| **P2-5** SSH and VS Code | Backend → Frontend; CLI | api, hub, cli, portal | P2-4, **U4** | Account SSH public keys: `GET/POST/DELETE /api/v1/me/ssh-keys`, at most 10 per user, ed25519 or rsa ≥ 3072. Pods get an init container (a pinned static `dropbear` image) that copies the binary into an `emptyDir` at `/hub/bin`. A wrapper starts dropbear on port 2222 as the container user, with keys from a Secret, then execs the template's command (no image changes). `hubctl pod ssh <pod>` and `hubctl pod ssh-proxy <pod>`: stdio over the port-forward to 2222, so `ProxyCommand hubctl pod ssh-proxy %h` works for VS Code Remote-SSH. `hubctl pod ssh-config` prints the Host block. Portal: SSH keys under the account, plus copyable lines on pod detail. e2e: ssh `echo ok` on kind |
+| **P2-0** Piped exec (briefed 2026-12-01) | Backend | hub, cli, platform | none | `/exec?tty=false` + the `{"type":"stdin_eof"}` frame → v5 `[255,0]`. hubctl uses them when stdin isn't a TTY. The e2e drops its `exit` workaround; `echo ok` gives rc 0 with no hang. Brief: `P2-0-piped-exec-brief.md` |
+| **P2-1** Billing v1: prices, cost, usage page, export | Backend → Frontend | api, hub, cli, portal | P2-0, B1–B3 | §10.1. Admin GPU prices per model (versioned); cost per interval; `GET /api/v1/pods/usage` with cost; CSV export; monthly statement per user; prices shown on offers and on the create summary; `hubctl pod usage`; portal "GPU usage & cost" page. Tests: interval × price-change splitting, month boundaries in the billing time zone, open intervals counted to now, rounding |
+| **P2-2** Browser links (path-based, separate origin) | Agent engineer → Backend → Frontend; platform | agent, api, hub, portal, platform | P2-1, B5 | §10.2. **Agent:** `/svc/` serves hub-managed Services in `hub-u-*`, WebSocket included. **Hub:** a pods listener on its own origin, with tickets and per-pod cookies, proxying via the tunnel. **api:** `PodPort.PathMode`. **Jupyter:** base_url + token in a Secret. **Portal:** Open buttons. **Platform:** the second gateway port. Security tests from §10.2 |
+| **P2-3** SSH and VS Code | Backend → Frontend | api, hub, cli, portal | P2-2 | Account SSH public keys (`/api/v1/me/ssh-keys`, ≤ 10, ed25519 or rsa ≥ 3072). An init container copies a pinned static `dropbear` into an `emptyDir`; a wrapper starts it on port 2222, then execs the template command. `hubctl pod ssh`, `ssh-proxy` (ProxyCommand over the port-forward) and `ssh-config`. Portal: keys page and copyable lines. e2e: ssh `echo ok` on kind |
 | *cut line: round 1 ends here* | | | | |
+| P2-4 | (round 2) | | | Subdomain links `<port>-<podId>.pods.<host>`, once wildcard DNS and a certificate exist (one origin per pod; lifts the app limits in §10.2) |
+| P2-5 | (round 2) | | | Billing v2: disk price for stopped pods (if B2 changes), per-cluster prices, invoices/credits, inference-token cost (spec 12); an optional user-chosen "stop after N h idle" to save money (opt-in, not enforced) |
 | P2-6 | (round 2) | | | GPU model list as an admin setting; compute-capability and driver filters |
-| P2-7 | (round 2) | | | On-start script; account env/secrets; private registry auth (imagePullSecrets per user) |
-| P2-8 | (round 2) | | | User templates; recycle (re-pull); pre-pull DaemonSet and a "cached" badge |
-| P2-9 | (round 2) | | | `hubctl pod cp`; NetworkPolicy self-test badge; `hostUsers: false` where supported (D5) |
+| P2-7 | (round 2) | | | On-start script; account env/secrets; private registry auth; user templates; recycle; pre-pull + "cached" badge; `hubctl pod cp`; NetworkPolicy self-test; `hostUsers: false` |
 
-### 10.1 Decisions for the user (recommended default first)
+### 10.1 Billing v1 (P2-1): what a first version needs
+
+- **Prices:** table `gpu_prices(model, price_micros_per_gpu_hour, currency, effective_from, created_by)`.
+  - Admin-only `GET/PUT /api/v1/pods/prices`. A PUT adds a new row effective now (or at a future time); history is never rewritten.
+  - One currency hub-wide (B1). A model without a price shows "no price set", and its cost is 0, flagged in the export.
+  - Each change records an event `billing.price_changed`.
+- **What's charged:** only GPU-hours from the existing `pod_gpu_intervals` (from GPU bound until gone, U7). CPU and RAM are bundled per GPU (§5.3). The disk of stopped pods is free in v1 (B2).
+  - Cost = Σ gpus × seconds × price in effect at each moment. Split intervals at price changes and at period boundaries.
+  - Keep micros internally and round to cents per statement line.
+- **Periods:** calendar months in the billing time zone (B1).
+  - `GET /api/v1/pods/usage?from=&to=&by=day|month|user|model|cluster|pod` returns GPU-seconds and cost. The owner gets their own; an admin gets everyone's, or `?user=`.
+  - `GET /api/v1/pods/usage/export.csv` returns one row per pod per period: user, billing code (B3), pod ID/name, cluster, model, GPUs, start, end, GPU-hours, unit price, cost, currency.
+- **Statement:** `GET /api/v1/pods/statements?month=YYYY-MM` gives per-user totals for that month (admin), or your own. The month is final after it ends: intervals still open roll into the next month.
+- **Visible price:** offers and the create summary show `≈ <price> /h` (gpus × price). Pod detail shows the cost so far.
+- **CLI and portal:** `hubctl pod usage [--from --to --by --user] [-o csv]` and `hubctl pod prices [set MODEL PRICE]` (admin). A portal "GPU usage & cost" page, reusing spec 12's usage page layout, plus a prices form in admin settings.
+- **Ledger correctness is now money:** P2-1 adds tests for every interval close rule (§5.6), hub restart while pods run, agent disconnect (intervals stay open; the GPU is still held), and cluster delete.
+
+### 10.2 Browser links (P2-2): path-based on a separate origin
+
+**Why not the hub's own origin:** a pod's web page on the hub origin could call `/api/v1` with the viewer's session cookie, and the hub's CSRF check (same Origin) would pass.
+
+**Design:**
+1. **Origin.** A second hub listener behind the gateway: `HUB_PODS_PUBLIC_URL`, e.g. `https://<host>:8444` (B5).
+   - Links are `https://<host>:8444/p/<podId>/<port>/…`.
+   - The hub's main origin never serves `/p/`, and the pods listener serves nothing else.
+   - The port makes it a different origin, so the hub's exact Origin check (`sameOrigin` in authmw.go, port included) rejects cookie-authenticated API calls and WebSocket upgrades from pod pages. Sec-Fetch-Site from there is `same-site`, not `same-origin`, so that's rejected too.
+   - Add a test: Origin `https://<host>:8444` gets 403 on a cookie POST and on `/exec`.
+2. **Access.** `POST /api/v1/pods/{id}/links?port=` on the main origin (owner only, port declared) returns a 60-second one-time ticket URL.
+   - `/p/<podId>/<port>/_hub/auth?ticket=` sets the cookie `hubpod_<podId>_<port>` (HttpOnly, Secure, SameSite=Lax, Path=`/p/<podId>/<port>/`, 12 h, bound to the user and the pod), then redirects to the path root.
+   - No cookie or ticket → 404. Another user's cookie → 404.
+3. **Owner only.** Admins don't get browser links to other users' pods. They keep terminal, logs and port-forward (D7, audited).
+   - **Why:** all pods share the one pods origin. A page from pod A could read pod B's pages in a browser that holds cookies for both. Owner-only means one browser only holds one user's pods, and an attack on yourself gains nothing.
+4. **Proxy.** pods listener → tunnel → agent `/svc/hub-u-<owner>/<podId>/<port>/…` (HTTP and WebSocket).
+   - Requests to the pod: strip the hub session cookie, all `hubpod_*` cookies, `Authorization`, and the hub's identity headers.
+   - Responses from the pod: drop any `Set-Cookie` that uses the hub's session cookie name.
+   - **Known limit:** cookies ignore ports, so a pod page's JavaScript can still overwrite the owner's hub cookie on that host. That's harmless to others under owner-only links, and costs at worst the owner's own session. Moving to a per-pod origin (P2-4) or a `__Host-` cookie on a separate hostname would fully remove it.
+5. **Path handling:** a new field `PodPort.PathMode` in api: `strip` (default) or `keep`.
+   - `strip` removes `/p/<podId>/<port>`. It works for apps that use relative links, e.g. `python -m http.server`.
+   - `keep` passes the full path, for apps with a base-path setting.
+   - Templates set it:
+     - Jupyter uses `keep` with `--ServerApp.base_url=/p/<podId>/8888/`, rendered by the hub;
+     - TensorBoard needs `--path_prefix`;
+     - Gradio needs `root_path`;
+     - code-server works with `strip`.
+   - **App limit:** an app that hard-codes absolute `/…` paths and has no base-path option won't work until P2-4. Document this in the portal and the docs.
+6. **Jupyter token:** moves to a Secret `<podId>-jupyter` (`envFrom`). The Open link for a Jupyter port appends `?token=`.
+7. **Pods and hub-system:** the NetworkPolicy already allows ingress from hub-system (the agent).
+
+### 10.3 Decisions for the user (recommended default first)
 
 | # | Question | Recommended default |
 |---|---|---|
-| U1 | TLS and DNS for pod links on the NUS network | **A wildcard `*.pods.<host>` certificate from the internal CA**, plus one wildcard DNS record from NUS IT. On-demand ACME needs the hosts reachable from the internet, which staging isn't. Without a wildcard record, P2-2 can't ship, because path-based links would share the portal's origin |
-| U2 | Quota defaults | **user:** 2 GPUs, 3 pods, 500 GiB disk. **operator:** 8 GPUs, 10 pods, 2 TiB. **admin:** unlimited. Admins can override per user |
-| U3 | Auto-stop | **Idle:** 120 min at < 5 % GPU and no session. **Failed:** 30 min. **Max lifetime:** off by default (admin sets it per cluster, e.g. 168 h). Notice by event only (no e-mail yet) |
-| U4 | SSH / VS Code in round 1? | **Yes, as the last round-1 task** (P2-5), with the injected dropbear approach so every template works. Drop it to round 2 if round 1 runs long |
-| U5 | Stop pods when a user's role changes to viewer | **Yes** (built in P1 behind a switch, default yes): viewers can't own pods |
-| U6 (D10) | Pod egress to internal networks | **Keep it blocked by default.** Admins open what's needed per cluster. Please supply the NUS campus proxy and any PyPI/conda/Hugging Face/container mirrors to pre-fill, if they exist |
-| U7 (D11) | When GPU-hours start counting | **From when the GPU is bound** (scheduled), including the image pull, because nobody else can use the GPU then. This is what the P2-1 page will show |
+| B1 | Currency and billing month | **SGD**, calendar months in **Asia/Singapore** |
+| B2 | Charge for the disk of stopped pods? | **Not in v1** (GPU-hours only; CPU/RAM included). Add a per-GiB-month price in v2 if idle disks pile up |
+| B3 | A billing code (WBS / cost centre) per user in the export | **Yes**, an optional field set by admins, e.g. for NUS grant charging |
+| B4 (U7) | Charge from GPU bound, including the image pull | **Yes** (the GPU is held). Template images are pinned and can be pre-pulled later (P2-7) to keep pulls short |
+| B5 | The second gateway port for pod links | **8444** on the same host. NUS IT must open it on the staging firewall, as for 443 |
