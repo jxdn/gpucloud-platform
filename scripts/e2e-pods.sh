@@ -70,14 +70,24 @@ wait_phase() { # wait_phase <user> <pod> <phase> [seconds]
 }
 
 # pexec <user> <pod> <shell script>: run it in the pod through hubctl pod exec
-# (stdin, no terminal). Sets PEXEC_OUT and PEXEC_RC.
-# The trailing "exit" works around a bug: the hub always opens exec with a
-# TTY, and hubctl turns the end of piped input into a ^D byte, which the
-# remote shell sometimes misses (the session then hangs until the 30-minute
-# idle timeout).
+# (stdin, no terminal: the hub runs it without a TTY and ends stdin at EOF,
+# spec 13 §10). Sets PEXEC_OUT and PEXEC_RC. A session still open after
+# PEXEC_TIMEOUT seconds (default 30) fails the run instead of hanging it.
 pexec() {
+	local out="$E2E_DIR/pexec.out" pid waited=0
+	(printf '%s\n' "$3" | as "$1" pod exec "$2" >"$out" 2>&1) &
+	pid=$!
+	while kill -0 "$pid" 2>/dev/null; do
+		if ((waited++ >= ${PEXEC_TIMEOUT:-30})); then
+			pkill -P "$pid" 2>/dev/null || true
+			kill "$pid" 2>/dev/null || true
+			fail "hubctl pod exec $2 still open after ${PEXEC_TIMEOUT:-30}s: $(head -c 300 "$out")"
+		fi
+		sleep 1
+	done
 	PEXEC_RC=0
-	PEXEC_OUT=$(printf '%s\nexit\n' "$3" | as "$1" pod exec "$2" 2>&1) || PEXEC_RC=$?
+	wait "$pid" || PEXEC_RC=$?
+	PEXEC_OUT=$(<"$out")
 }
 
 # api_code <user> <method> <path> [curl args]: HTTP status of a hub API call
@@ -200,6 +210,9 @@ pexec "$ALICE" a1 'echo ok; exit 3'
 [[ "$PEXEC_RC" == 3 && "$PEXEC_OUT" == *ok* ]] || fail "exec: exit $PEXEC_RC, output: ${PEXEC_OUT:0:300}"
 pexec "$ALICE" a1 'exit 0'
 [[ "$PEXEC_RC" == 0 ]] || fail "exec exit 0 gave $PEXEC_RC: ${PEXEC_OUT:0:300}"
+# No explicit exit: the end of stdin ends the shell (spec 13 §10).
+pexec "$ALICE" a1 'echo ok'
+[[ "$PEXEC_RC" == 0 && "$PEXEC_OUT" == ok ]] || fail "exec 'echo ok': exit $PEXEC_RC, output: ${PEXEC_OUT:0:300}"
 ok_step
 
 step "6. logs: --tail works and -f keeps streaming"
