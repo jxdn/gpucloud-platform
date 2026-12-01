@@ -455,6 +455,7 @@ One role chat runs at a time, so the tasks run **in this order**. The cut line f
 | **P2-2** Browser links (path-based, separate origin) | Agent engineer → Backend → Frontend; platform | agent, api, hub, portal, platform | P2-1, B5 | §10.2. **Agent:** `/svc/` serves hub-managed Services in `hub-u-*`, WebSocket included. **Hub:** a pods listener on its own origin, with tickets and per-pod cookies, proxying via the tunnel. **api:** `PodPort.PathMode`. **Jupyter:** base_url, allow_origin, trust_xheaders (token stays in env, §10.2). **Portal:** Open buttons. **Platform:** the second gateway port. Security tests from §10.2 |
 | **P2-3** SSH and VS Code (CLI first) | Backend; portal later | api, hub, cli, platform | P2-2 | §10.4. A pinned `gpucloud-podtools` image (static dropbear + busybox) is copied by an init container into an `emptyDir`, and a `postStart` hook starts dropbear on 2222 as the container user. The host key lives on `/workspace`; no entrypoint change. `hubctl pod ssh` pushes the local public key over piped exec, then runs ssh through `ssh-proxy` (port-forward 2222). `ssh-config` gives VS Code a ProxyCommand. No hub key storage yet; the portal comes later. No agent change |
 | *cut line: round 1 ends here* | | | | |
+| **P2-8** Pod access polish (briefed 2026-12-01; round 2 first) | Backend → Frontend | api, hub, cli, portal | P2-3 | §10.5. `SystemStatus.pods` tells clients whether browser links and SSH are on (no more guessing from errors); `hubctl pod cp` over piped exec + tar (taken from P2-7); then a portal "Connect with SSH / VS Code" box |
 | P2-4 | (round 2) | | | Subdomain links `<port>-<podId>.pods.<host>`, once wildcard DNS and a certificate exist (one origin per pod; lifts the app limits in §10.2) |
 | P2-5 | (round 2) | | | Billing v2: per-cluster prices, invoices/credits, inference-token cost (spec 12); an optional user-chosen "stop after N h idle" to save money (opt-in, not enforced) |
 | P2-6 | (round 2) | | | GPU model list as an admin setting; compute-capability and driver filters |
@@ -572,6 +573,13 @@ The user's answers (2026-12-01):
   - The container port is named `hub-ssh` (a user port may be called `ssh`). The ssh host and HostKeyAlias are `hubctl-<podId>`; the `ssh-config` block is `Host hubctl-<name>`.
   - `ssh-proxy --key <pub>` re-pushes the key on each connect, so VS Code survives pod restarts. `ssh-config` emits it.
   - Custom templates have no `User`: hubctl asks for `--user`.
+
+### 10.5 Pod access polish (P2-8)
+
+- **Capabilities:** `GET /api/v1/system/status` (every signed-in role) gains `pods: {linksEnabled, linksBaseUrl?, sshEnabled}`. `linksEnabled` = `HUB_PODS_PUBLIC_URL` set; `sshEnabled` = `HUB_POD_TOOLS_IMAGE` set. The portal hides Open/SSH UI from these instead of caching `links_disabled` errors.
+- **`hubctl pod cp`:** `hubctl pod cp <local> <pod>:<path>` and `hubctl pod cp <pod>:<path> <local>`, files or directories, over piped exec (P2-0) and tar. In the pod it uses `/hub/bin/busybox tar` when present, else the image's `tar`; with neither, a clear error. The browser exec protocol merges stdout and stderr, so the remote side sends stderr to a file and hubctl reads it only on failure. No hub change; owner-or-admin exec rules apply (admins are audited as `pod.admin_access`).
+- **Portal:** a "Connect with SSH / VS Code" box on pod detail (owner, Running, `sshEnabled`) with copyable `hubctl pod ssh <name>` and `hubctl pod ssh-config <name> -i ~/.ssh/id_ed25519 >> ~/.ssh/config` lines, the login user from the template, and a `--user` hint for custom images. A `hubctl pod cp` example sits next to them.
+- **Not here:** the Jupyter token Secret stays in P2-7 (low exposure, §10.2 item 6, and it needs agent RBAC).
 
 ### 10.3 Decisions for the user (recommended default first)
 
