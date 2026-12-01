@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- P2-8: `scripts/e2e-pods.sh` step 7d, `hubctl pod cp` up and back with `diff -r`, modes kept,
+  bob refused.
+
 - P2-3, SSH into pods (spec 13 §10.4): `versions.env` `PODTOOLS_VERSION`; dev-up builds
   `gpucloud-podtools:dev` (`make image-load-podtools` in gpucloud-hub; at a `BUILD_REF` without
   `Dockerfile.podtools`, pods get no SSH), loads it into kind and sets `HUB_POD_TOOLS_IMAGE` on

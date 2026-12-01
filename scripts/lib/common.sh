@@ -19,7 +19,8 @@ KUBE_CONTEXT=kind-dev-edge-1
 DOCKER_NETWORK=kind
 GATEWAY_PORT=8443
 HUB_PUBLIC_URL="https://localhost:$GATEWAY_PORT"
-GATEWAY_PODS_PORT=8444
+# 8445, not 8444: a real install on this machine (deploy/install.sh) holds 8444.
+GATEWAY_PODS_PORT=${GATEWAY_PODS_PORT:-8445}
 HUB_PODS_PUBLIC_URL="https://localhost:$GATEWAY_PODS_PORT"
 # What the agent dials. DEV_AGENT_URL overrides it, e.g. a tunnel's public
 # https URL for a real cluster, or https://<gateway IP>:8443 when pods can't

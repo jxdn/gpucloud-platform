@@ -579,6 +579,10 @@ The user's answers (2026-12-01):
 - **Capabilities:** `GET /api/v1/system/status` (every signed-in role) gains `pods: {linksEnabled, linksBaseUrl?, sshEnabled}`. `linksEnabled` = `HUB_PODS_PUBLIC_URL` set; `sshEnabled` = `HUB_POD_TOOLS_IMAGE` set. The portal hides Open/SSH UI from these instead of caching `links_disabled` errors.
 - **`hubctl pod cp`:** `hubctl pod cp <local> <pod>:<path>` and `hubctl pod cp <pod>:<path> <local>`, files or directories, over piped exec (P2-0) and tar. In the pod it uses `/hub/bin/busybox tar` when present, else the image's `tar`; with neither, a clear error. The browser exec protocol merges stdout and stderr, so the remote side sends stderr to a file and hubctl reads it only on failure. No hub change; owner-or-admin exec rules apply (admins are audited as `pod.admin_access`).
 - **Portal:** a "Connect with SSH / VS Code" box on pod detail (owner, Running, `sshEnabled`) with copyable `hubctl pod ssh <name>` and `hubctl pod ssh-config <name> -i ~/.ssh/id_ed25519 >> ~/.ssh/config` lines, the login user from the template, and a `--user` hint for custom images. A `hubctl pod cp` example sits next to them.
+- **`pod cp` as built:**
+  - The script prints a nonce marker line before tar runs. hubctl drops the output before it, and sends upload data only after it.
+  - The remote tar is `exec`ed, so the shell never reads the data.
+  - On download, symlink targets must be relative and contain no `..`. That keeps them inside without a physical check. Hard links may point only to regular files already extracted.
 - **Not here:** the Jupyter token Secret stays in P2-7 (low exposure, §10.2 item 6, and it needs agent RBAC).
 
 ### 10.3 Decisions for the user (recommended default first)

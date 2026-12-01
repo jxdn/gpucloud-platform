@@ -3,7 +3,7 @@
 #
 #   kind cluster dev-edge-1 ──┐
 #   gateway (Caddy, internal CA, https://localhost:8443) ──> hub:8080, portal:80
-#           (and https://localhost:8444, the pods origin for browser links) ──> hub:8082
+#           (and https://localhost:8445, the pods origin for browser links) ──> hub:8082
 #   hub ──> litellm:4000 (metered /ep calls) ──> hub:8081 ──> agent tunnel
 #   all on Docker network "kind"; the agent dials https://gateway:8443
 #

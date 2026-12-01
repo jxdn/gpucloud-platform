@@ -239,7 +239,7 @@ stop_bg "$pid"
 [[ "$out" == pf-ok ]] || fail "the forwarded port answered: $out"
 ok_step
 
-step "7b. browser link (spec 13 §10.2): the ticket sets a cookie on :8444 and the app answers; nothing else gets in"
+step "7b. browser link (spec 13 §10.2): the ticket sets a cookie on the pods origin and the app answers; nothing else gets in"
 # httpd from step 7 still serves pf-ok on 8080.
 code=$(api_code "$ALICE" POST "/api/v1/pods/$A1_ID/links" -H 'Content-Type: application/json' -d '{"port":8080}')
 [[ "$code" == 201 ]] || fail "alice's link: $code $(head -c 200 "$E2E_DIR/api.out")"
@@ -292,6 +292,23 @@ expect_fail 'no pod|not yours|404' as "$BOB" pod ssh-proxy "$A1_ID" </dev/null
 as "$ALICE" pod ssh-config a1 -i "$E2E_DIR/ssh-key" | grep -q "ProxyCommand .*pod ssh-proxy $A1_ID --key " ||
 	fail "pod ssh-config has no ProxyCommand"
 log "  ssh as root through the hub; host key recorded as hubctl-$A1_ID and checked again; key added once"
+ok_step
+
+step "7d. cp (spec 13 §10.5): a directory goes up and comes back unchanged; bob gets 404"
+rm -rf "$E2E_DIR/cp-src" "$E2E_DIR/cp-back"
+mkdir -p "$E2E_DIR/cp-src/sub" "$E2E_DIR/cp-back"
+printf 'one\n' >"$E2E_DIR/cp-src/a.txt"
+printf "it's two\n" >"$E2E_DIR/cp-src/sub/b c.txt"
+chmod 750 "$E2E_DIR/cp-src/a.txt"
+as "$ALICE" pod cp "$E2E_DIR/cp-src" a1:/workspace/cp-e2e || fail "pod cp upload failed"
+pexec "$ALICE" a1 'ls /workspace/cp-e2e/sub'
+[[ "$PEXEC_RC" == 0 && "$PEXEC_OUT" == "b c.txt" ]] || fail "ls in the pod: exit $PEXEC_RC, output: ${PEXEC_OUT:0:300}"
+as "$ALICE" pod cp a1:/workspace/cp-e2e "$E2E_DIR/cp-back/got" || fail "pod cp download failed"
+diff -r "$E2E_DIR/cp-src" "$E2E_DIR/cp-back/got" || fail "the copy came back different"
+[[ $(stat -c %a "$E2E_DIR/cp-back/got/a.txt" 2>/dev/null || stat -f %Lp "$E2E_DIR/cp-back/got/a.txt") == 750 ]] ||
+	fail "mode bits were not kept"
+expect_fail 'no pod|not yours|404' as "$BOB" pod cp "$E2E_DIR/cp-src" "$A1_ID:/tmp/x"
+log "  a directory up and back through the hub with tar (diff -r clean, modes kept); bob refused"
 ok_step
 
 step "8. bob can't reach alice's pod through the hub (404), nor /k8s (403)"
