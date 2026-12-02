@@ -79,7 +79,7 @@ The offer appears within about 15 seconds (the agent's status interval). Remove 
 
 | Offers show | Cause |
 |---|---|
-| Nothing for that cluster | No node has a supported GPU model (A40, H100, H200, B200; MIG slices and other models aren't offered), or the node's CUDA version is below the model's minimum, or GFD hasn't labelled the nodes |
+| Nothing for that cluster | No node has a supported GPU model (A40, H100, H200, B200, RTX A6000, RTX 6000 Ada, RTX PRO 6000; MIG slices and other models aren't offered), or the node's CUDA version is below the model's minimum, or GFD hasn't labelled the nodes |
 | "agent needs re-install" | The agent's install manifest is older than GPU pods: re-apply it (above) |
 | "no StorageClass" | No default StorageClass and none set in the pod settings |
 | 0 free | All GPUs of that model are in use, by pods or other workloads, or reserved by pods still waiting to be scheduled (a waiting pod counts its GPUs as taken) |
