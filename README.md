@@ -10,7 +10,8 @@ Runs NUS-IT GPU Cloud end to end: deployment, dev environment, e2e tests, versio
 
 Part of **NUS-IT GPU Cloud**: a self-hosted control plane that connects Kubernetes clusters, deploys and exposes LLM inference endpoints (OpenAI-compatible), and gives you kubectl from a web portal or CLI.
 This repo is where it all comes together: **install it** on a server with one command
-([install guide](docs/install.md)), or try it on a laptop with the [quickstart](#quickstart).
+([install guide](docs/install.md)) or inside a Kubernetes cluster ([Kubernetes guide](docs/install-kubernetes.md)),
+or try it on a laptop with the [quickstart](#quickstart).
 
 ## Install
 

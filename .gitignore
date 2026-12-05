@@ -26,3 +26,7 @@ go.work.sum
 /deploy/compose/ca/
 /deploy/compose/certs/
 /deploy/compose/build-logs/
+
+# deploy/kubernetes/install.sh: site settings (no secrets) and dry runs
+/deploy/kubernetes/site/
+/deploy/kubernetes/.site-dry-run/

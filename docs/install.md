@@ -4,6 +4,9 @@ This guide installs the hub (gateway, hub and portal) on one machine with one co
 and deploys a first model. To try everything on a laptop without installing, use `make demo` instead (see the
 [README](../README.md#quickstart)).
 
+To run the hub **inside a Kubernetes cluster** instead (for example the GPU cluster itself), see
+[install-kubernetes.md](install-kubernetes.md).
+
 > **Pre-alpha.** Fine for a trial on a private network. Don't expose it to the internet with real users or data yet.
 
 1. [Requirements](#1-requirements)

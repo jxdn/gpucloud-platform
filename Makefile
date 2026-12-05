@@ -1,6 +1,6 @@
 .PHONY: workspace lint test dev-up dev-down e2e e2e-llamacpp e2e-pods demo trust-ca
 
-SCRIPTS := $(wildcard scripts/*.sh) $(wildcard scripts/lib/*.sh) $(wildcard deploy/*.sh) $(wildcard deploy/compose/*.sh)
+SCRIPTS := $(wildcard scripts/*.sh) $(wildcard scripts/lib/*.sh) $(wildcard deploy/*.sh) $(wildcard deploy/compose/*.sh) $(wildcard deploy/kubernetes/*.sh)
 
 workspace:
 	./scripts/workspace.sh

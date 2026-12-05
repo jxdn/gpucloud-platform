@@ -1,0 +1,16 @@
+# NUS-IT GPU Cloud on Kubernetes (ADR 0005): the same gateway + hub + portal as
+# deploy/compose, in one namespace. Don't apply this directory by itself:
+# ../install.sh writes ../site/ (a kustomization on top of this one) with the
+# settings (hub-env, gateway-env), the Caddyfile and the image tags, creates
+# the secrets once and copies the gateway's CA to the hub (ConfigMap gpucloud-ca).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: gpucloud
+resources:
+  - namespace.yaml
+  - gateway.yaml
+  - hub.yaml
+  - portal.yaml
+  - networkpolicy.yaml
