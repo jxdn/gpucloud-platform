@@ -39,9 +39,9 @@ To run the hub **inside a Kubernetes cluster** instead (for example the GPU clus
 - For Let's Encrypt certificates (`--tls acme`): a public DNS name for this machine and ports 80 and 443 open to the
   internet.
 
-**Images.** Until the first release is published on GHCR there are no images to pull. Build them on the hub machine with
-`--local-images`, which also needs the source checkouts (below) and about 10 GB more disk. Go 1.27 or later is
-optional: with it, the installer also builds `hubctl`.
+**Images.** The installer pulls the released images from `ghcr.io/jxdn` (the versions in `versions.env`). To run
+unreleased changes, build them on the hub machine with `--local-images`, which also needs the source checkouts (below)
+and about 10 GB more disk. Go 1.27 or later is optional: with it, the installer also builds `hubctl`.
 
 **Clusters to connect:** any recent Kubernetes (kubeadm, k3s, kind, EKS, AKS, GKE, ...), and `kubectl` with
 cluster-admin rights for the one-time agent install. GPU clusters need the NVIDIA device plugin or the NVIDIA GPU

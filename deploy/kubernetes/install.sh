@@ -158,6 +158,12 @@ hub_tag=${tag:-$(version_of HUB_VERSION)}
 portal_tag=${tag:-$(version_of PORTAL_VERSION)}
 agent_tag=${tag:-$(version_of AGENT_VERSION)}
 mock_tag=${tag:-$(version_of MOCKLLM_VERSION)}
+# SSH into GPU pods: on the first install, the released gpucloud-podtools
+# (afterwards the saved choice; --pod-tools-image - turns it off).
+tools_tag=${tag:-$(version_of PODTOOLS_VERSION)}
+if [[ -z "$opt_tools" && ! -f "$SETTINGS" && "$tools_tag" != dev ]]; then
+	tools=$repo/gpucloud-podtools:$tools_tag
+fi
 if [[ -z "$tag" && "$hub_tag" == dev ]]; then
 	die "versions.env has no released versions yet: build the images (deploy/install.sh --local-images builds
   them on a Docker host), push them to a registry your nodes can pull from (or load them into every node)

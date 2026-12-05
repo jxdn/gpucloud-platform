@@ -21,8 +21,14 @@ single-machine install with Docker Compose is [install.md](install.md); after th
 
 ## 2. Images
 
-The nodes must be able to pull `gpucloud-hub`, `gpucloud-portal`, `gpucloud-agent` (and `gpucloud-podtools` for SSH
-into pods). Until the first release is on GHCR, build them on an **amd64** Docker host from the source checkouts:
+The nodes pull the released images from `ghcr.io/jxdn` (public; the versions are in `versions.env`): `gpucloud-hub`,
+`gpucloud-portal`, `gpucloud-agent`, `gpucloud-mockllm` and `gpucloud-podtools` (SSH into pods), each for amd64 and
+arm64. The gateway, LiteLLM and Postgres images are public too, pinned by digest. Nodes need outbound HTTPS to
+`ghcr.io` and Docker Hub (or a mirror).
+
+**Nodes without internet, or unreleased changes:** build the images on a Docker host of the nodes' architecture from
+the source checkouts, then push them to your registry (`--image-repo <registry>/<path> --image-tag <tag>`) or import
+them on every node (`--image-tag local`):
 
 ```bash
 git clone https://github.com/jxdn/gpucloud-platform && make -C gpucloud-platform workspace
@@ -30,12 +36,6 @@ make -C gpucloud-hub image-load HUB_IMAGE=ghcr.io/jxdn/gpucloud-hub:local
 make -C gpucloud-hub image-load-podtools PODTOOLS_IMAGE=ghcr.io/jxdn/gpucloud-podtools:local
 make -C gpucloud-agent image-load AGENT_IMAGE=ghcr.io/jxdn/gpucloud-agent:local MOCKLLM_IMAGE=ghcr.io/jxdn/gpucloud-mockllm:local
 make -C gpucloud-portal image-load PORTAL_IMAGE=ghcr.io/jxdn/gpucloud-portal:local
-```
-
-Then either **push them to a registry** your nodes can pull from (re-tag them, then pass `--image-repo
-<registry>/<path> --image-tag <tag>`), or **import them on every node** and pass `--image-tag local`:
-
-```bash
 docker save ghcr.io/jxdn/gpucloud-{hub,portal,agent,mockllm,podtools}:local -o gpucloud-images.tar
 # on each node (containerd):
 sudo ctr -n k8s.io images import gpucloud-images.tar                 # kubeadm
@@ -43,19 +43,16 @@ sudo k3s ctr images import gpucloud-images.tar                       # k3s
 sudo /var/lib/rancher/rke2/bin/ctr --address /run/k3s/containerd/containerd.sock -n k8s.io images import gpucloud-images.tar  # RKE2
 ```
 
-The gateway, LiteLLM and Postgres images are public (Docker Hub, GHCR) and pinned by digest.
-
 ## 3. Install
 
 From the `gpucloud-platform` checkout, with `kubectl` pointed at the cluster:
 
 ```bash
 # bare metal, users reach node gpu-node-1 at 10.0.0.5
-deploy/kubernetes/install.sh --host 10.0.0.5 --expose hostport --node gpu-node-1 --image-tag local \
-  --pod-tools-image ghcr.io/jxdn/gpucloud-podtools:local
+deploy/kubernetes/install.sh --host 10.0.0.5 --expose hostport --node gpu-node-1
 
 # with a load balancer and a DNS name pointing at it
-deploy/kubernetes/install.sh --host gpu.example.org --image-repo registry.example.org/gpucloud --image-tag v0.1.0
+deploy/kubernetes/install.sh --host gpu.example.org
 ```
 
 It writes `deploy/kubernetes/site/` (settings only; git-ignored), creates namespace `gpucloud` and the secrets once,
@@ -82,7 +79,8 @@ To connect **other clusters** later, they must dial the public URL: re-run the i
 
 ## 5. Upgrade, back up, uninstall
 
-- **Upgrade:** make the new images available, then `deploy/kubernetes/install.sh --image-tag <new>`. The hub upgrades
+- **Upgrade:** `git pull` the platform repo (new `versions.env`), then `deploy/kubernetes/install.sh`. With your own
+  images: `--image-tag <new>`. The hub upgrades
   its database on start: back it up first.
 - **Back up** the hub's database (SQLite in PVC `hub-data`):
   ```bash
@@ -109,7 +107,6 @@ To connect **other clusters** later, they must dial the public URL: re-run the i
 
 | Symptom | Fix |
 |---|---|
-| `versions.env has no released versions yet` | Build the images (§2) and pass `--image-tag` (and `--image-repo`) |
 | Pods in `ErrImagePull` / `ImagePullBackOff` | A node can't get the image: push it to a registry or import it on that node (§2) |
 | `The Service gateway has no external address` | No load balancer in the cluster: use `--expose hostport --node <node> --host <node IP>` |
 | Gateway pod `Pending` with hostport | Port 443 or 8444 is taken on that node: pick `--https-port` / `--pods-port`, or another node |
