@@ -17,6 +17,10 @@ single-machine install with Docker Compose is [install.md](install.md); after th
   - **a load balancer** (MetalLB, a cloud): `--expose loadbalancer` (default), or
   - **one node's IP**: `--expose hostport --node <node>`, the simple choice on bare metal. Ports 443 and 8444 must be
     free on that node; if an ingress controller already holds 443 there, pick `--https-port 9443`.
+  - **the cluster's Traefik**: `--expose traefik`, when users reach the cluster only through Traefik on 80/443 (no
+    other ports or addresses). Traefik routes two names by SNI and passes TLS through to the gateway: the hub
+    (`--host`) and the pods origin (`--pods-host`, default `<first label>-pods.<rest>`). Needs Traefik's CRDs
+    (`ingressroutetcps.traefik.io`) and both names pointing at Traefik's address.
 - GPU nodes: the NVIDIA GPU Operator, as for any connected cluster ([cluster requirements](gpu-pods/cluster-requirements.md)).
 
 ## 2. Images
@@ -53,6 +57,9 @@ deploy/kubernetes/install.sh --host 10.0.0.5 --expose hostport --node gpu-node-1
 
 # with a load balancer and a DNS name pointing at it
 deploy/kubernetes/install.sh --host gpu.example.org
+
+# behind the cluster's Traefik: gpu.example.org and gpu-pods.example.org both point at Traefik
+deploy/kubernetes/install.sh --host gpu.example.org --expose traefik
 ```
 
 It writes `deploy/kubernetes/site/` (settings only; git-ignored), creates namespace `gpucloud` and the secrets once,
@@ -111,4 +118,6 @@ To connect **other clusters** later, they must dial the public URL: re-run the i
 | `The Service gateway has no external address` | No load balancer in the cluster: use `--expose hostport --node <node> --host <node IP>` |
 | Gateway pod `Pending` with hostport | Port 443 or 8444 is taken on that node: pick `--https-port` / `--pods-port`, or another node |
 | PVCs `Pending` | No default StorageClass: pass `--storage-class` |
+| `--expose traefik`: the browser gets Traefik's own certificate | The name doesn't match the IngressRouteTCP (`kubectl -n gpucloud get ingressroutetcp gateway -o yaml`), or the request went to another entrypoint than `--traefik-entrypoint` |
+| `--expose traefik`: logins fail with `rate_limited` | Behind passthrough every user has Traefik's IP, and the hub allows 30 logins a minute per IP: wait a minute |
 | Cluster stays **Pending** after the install command | `kubectl -n hub-system logs deploy/hub-agent`; with `--agent-url public` the node must reach the public URL |

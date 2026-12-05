@@ -21,8 +21,10 @@ dependency. **`deploy/kubernetes/install.sh`** writes the site-specific part and
   10001 with no capabilities and without the cluster's service-account token: it reaches clusters, this one included,
   only through agents.
 - **Users reach the gateway** through a LoadBalancer Service (default), hostPorts on one node (`--expose hostport`, for
-  bare-metal clusters without a load balancer), or nothing (`--expose clusterip`, bring your own). Inside the pod
-  Caddy always listens on 443 and 8444, and the public ports map onto those.
+  bare-metal clusters without a load balancer), the cluster's Traefik (`--expose traefik`: an IngressRouteTCP with
+  SNI routing and TLS passthrough, for clusters reachable only through Traefik on 80/443; the pods origin then gets its
+  own name on 443, `GATEWAY_PODS_HOST`, since another host is another origin), or nothing (`--expose clusterip`, bring
+  your own). Inside the pod Caddy always listens on 443 and 8444, and the public ports map onto those.
 - **TLS:** `internal` (Caddy's CA, on the gateway's PVC) or `files` (Secret `gateway-certs`). ACME is left out for
   now, because it needs port 80 reachable from the internet. With `internal`, the certificate also names the
   gateway's Service. The hub's web shell (`HUB_INTERNAL_URL`) and, by default, agents (`HUB_AGENT_URL`, `--agent-url
