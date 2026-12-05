@@ -12,6 +12,8 @@
 #   GATEWAY_HTTPS_PORT   default 443 (dev: 8443)
 #   GATEWAY_HTTP_PORT    default 80; plain HTTP there only redirects to HTTPS
 #   GATEWAY_PODS_PORT    default 8444: the pods origin for browser links (spec 13 §10.2)
+#   GATEWAY_PODS_HOST    the pods origin's name: GATEWAY_HOST (another port is another origin),
+#                        or its own name behind an SNI router (deploy/kubernetes --expose traefik)
 #   HUB_UPSTREAM         default hub:8080
 #   HUB_PODS_UPSTREAM    default hub:8082 (the hub's HUB_PODS_LISTEN_ADDR)
 #   PORTAL_UPSTREAM      default portal:80
@@ -96,7 +98,7 @@
 # goes to the hub's pods listener, which serves nothing else. Another port
 # makes it another origin, so pod pages can't use the hub session. Same
 # certificate as the main site. No /api here, ever.
-{$GATEWAY_HOST}:{$GATEWAY_PODS_PORT:8444} {
+{$GATEWAY_PODS_HOST}:{$GATEWAY_PODS_PORT:8444} {
 	import tls-{$GATEWAY_TLS}
 
 	reverse_proxy {$HUB_PODS_UPSTREAM:hub:8082} {

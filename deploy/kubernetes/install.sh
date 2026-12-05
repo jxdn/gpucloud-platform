@@ -32,9 +32,15 @@ Options:
                           loadbalancer (default): a Service of type LoadBalancer
                           hostport: ports on one node (--node), for clusters without a load balancer
                           clusterip: nothing outside; bring your own (or kubectl port-forward)
+                          traefik: behind the cluster's Traefik, by host name with TLS passthrough
+                            (IngressRouteTCP); the pods origin gets its own name (--pods-host)
   --node NAME           the node for --expose hostport (its IP is usually --host)
   --https-port N        public HTTPS port (default 443)
-  --pods-port N         public port of the pods origin for browser links (default 8444)
+  --pods-port N         public port of the pods origin for browser links (default 8444; with
+                        --expose traefik the gateway Service's port, the public one is 443)
+  --pods-host NAME      the pods origin's own name (default: --host; with --expose traefik
+                        <first label>-pods.<rest>, e.g. gpucloud-pods.example.org)
+  --traefik-entrypoint NAME  Traefik's TLS entrypoint for --expose traefik (default websecure)
   --tls MODE            internal (default): the gateway's own CA
                         files: your certificate (--cert, --key, optional --ca)
   --cert FILE --key FILE  certificate chain and key for --tls files (Secret gateway-certs)
@@ -75,7 +81,7 @@ rand() { openssl rand -hex "$1"; }
 
 opt_host='' opt_expose='' opt_node='' opt_https='' opt_pods='' opt_tls='' opt_cert='' opt_key='' opt_ca=''
 opt_extra='' opt_extra_set=0 opt_agent='' opt_ns='' opt_repo='' opt_tag='' opt_tools='' opt_sc=''
-opt_proxies='' opt_mock='' opt_litellm='' opt_context='' dry_run=0
+opt_proxies='' opt_mock='' opt_litellm='' opt_context='' opt_pods_host='' opt_entry='' dry_run=0
 while (($#)); do
 	case "$1" in
 	--host) opt_host=${2:?--host needs a value}; shift ;;
@@ -83,6 +89,8 @@ while (($#)); do
 	--node) opt_node=${2:?}; shift ;;
 	--https-port) opt_https=${2:?}; shift ;;
 	--pods-port) opt_pods=${2:?}; shift ;;
+	--pods-host) opt_pods_host=${2:?}; shift ;;
+	--traefik-entrypoint) opt_entry=${2:?}; shift ;;
 	--tls) opt_tls=${2:?}; shift ;;
 	--cert) opt_cert=${2:?}; shift ;;
 	--key) opt_key=${2:?}; shift ;;
@@ -113,6 +121,9 @@ expose=${opt_expose:-$(old EXPOSE)}; expose=${expose:-loadbalancer}
 node=${opt_node:-$(old NODE)}
 https_port=${opt_https:-$(old HTTPS_PORT)}; https_port=${https_port:-443}
 pods_port=${opt_pods:-$(old PODS_PORT)}; pods_port=${pods_port:-8444}
+pods_host_set=${opt_pods_host:-$(old PODS_HOST)} # saved only when chosen, not when derived
+pods_host=$pods_host_set
+entry=${opt_entry:-$(old TRAEFIK_ENTRYPOINT)}; entry=${entry:-websecure}
 tls=${opt_tls:-$(old TLS)}; tls=${tls:-internal}
 if ((opt_extra_set)); then extra=$opt_extra; else extra=$(old EXTRA_NAMES); fi
 ns=${opt_ns:-$(old NAMESPACE)}; ns=${ns:-gpucloud}
@@ -131,7 +142,19 @@ fi
 
 [[ -n "$host" ]] || die "--host is needed (see --help)"
 [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] || die "--host: a DNS name or an IPv4 address"
-case "$expose" in loadbalancer | clusterip) ;; hostport) [[ -n "$node" ]] || die "--expose hostport needs --node" ;; *) die "--expose: loadbalancer, hostport or clusterip" ;; esac
+case "$expose" in
+loadbalancer | clusterip) ;;
+hostport) [[ -n "$node" ]] || die "--expose hostport needs --node" ;;
+traefik)
+	[[ "$host" == *.* && ! "$host" =~ ^[0-9.]+$ ]] || die "--expose traefik routes by name: --host must be a DNS name"
+	[[ -n "$pods_host" ]] || pods_host=${host%%.*}-pods.${host#*.}
+	[[ "$pods_host" != "$host" ]] || die "--expose traefik: --pods-host must differ from --host (one port, two origins)"
+	;;
+*) die "--expose: loadbalancer, hostport, clusterip or traefik" ;;
+esac
+pods_host=${pods_host:-$host}
+[[ "$pods_host" =~ ^[A-Za-z0-9.-]+$ ]] || die "--pods-host: a DNS name"
+[[ "$entry" =~ ^[A-Za-z0-9_-]+$ ]] || die "--traefik-entrypoint: an entrypoint name"
 [[ -z "$node" || "$node" =~ ^[a-z0-9.-]+$ ]] || die "--node: a node name"
 valid_port "$https_port" || die "--https-port: a port number"
 valid_port "$pods_port" || die "--pods-port: a port number"
@@ -174,7 +197,11 @@ port_suffix=''
 [[ "$https_port" == 443 ]] || port_suffix=":$https_port"
 svc=gateway.$ns.svc
 public_url=https://$host$port_suffix
-pods_url=https://$host:$pods_port
+if [[ "$expose" == traefik ]]; then
+	pods_url=https://$pods_host$port_suffix # its own name on the same public port
+else
+	pods_url=https://$pods_host:$pods_port
+fi
 names="$svc $svc.cluster.local${extra:+ $extra}"
 if [[ "$tls" == internal ]]; then
 	# The certificate names the Service too, so the hub's web shell (and
@@ -201,6 +228,7 @@ cp "$DEPLOY_DIR/gateway/Caddyfile" "$out.tmp/Caddyfile"
 	# Inside the pod; the public ports are the Service's (or hostPorts).
 	echo "GATEWAY_HTTPS_PORT=443"
 	echo "GATEWAY_PODS_PORT=8444"
+	echo "GATEWAY_PODS_HOST=$pods_host"
 } >"$out.tmp/gateway.env"
 {
 	echo "HUB_PUBLIC_URL=$public_url"
@@ -216,6 +244,30 @@ cp "$DEPLOY_DIR/gateway/Caddyfile" "$out.tmp/Caddyfile"
 	if [[ "$litellm" == true ]]; then echo "HUB_LITELLM_URL=http://litellm:4000"; fi
 } >"$out.tmp/hub.env"
 
+if [[ "$expose" == traefik ]]; then
+	# Traefik routes by SNI and passes TLS through: the gateway keeps its own
+	# certificate, and WebSockets and the agent tunnel pass unchanged.
+	bt='`'
+	cat >"$out.tmp/traefik.yaml" <<EOF
+apiVersion: traefik.io/v1alpha1
+kind: IngressRouteTCP
+metadata:
+  name: gateway
+  labels:
+    app.kubernetes.io/name: gateway
+spec:
+  entryPoints: [$entry]
+  routes:
+    - match: HostSNI(${bt}$host${bt})
+      services:
+        - {name: gateway, port: $https_port}
+    - match: HostSNI(${bt}$pods_host${bt})
+      services:
+        - {name: gateway, port: $pods_port}
+  tls:
+    passthrough: true
+EOF
+fi
 svc_type=LoadBalancer
 [[ "$expose" == loadbalancer ]] || svc_type=ClusterIP
 {
@@ -227,6 +279,7 @@ namespace: $ns
 resources:
   - ../base
 EOF
+	if [[ "$expose" == traefik ]]; then echo "  - traefik.yaml"; fi
 	if [[ "$litellm" == true ]]; then printf 'components:\n  - ../litellm\n'; fi
 	cat <<EOF
 configMapGenerator:
@@ -285,6 +338,8 @@ EOF
 	echo "NODE=$node"
 	echo "HTTPS_PORT=$https_port"
 	echo "PODS_PORT=$pods_port"
+	echo "PODS_HOST=$pods_host_set"
+	echo "TRAEFIK_ENTRYPOINT=$entry"
 	echo "TLS=$tls"
 	echo "EXTRA_NAMES=$extra"
 	echo "AGENT_URL=$agent"
@@ -321,6 +376,9 @@ echo "  Images       $repo/gpucloud-{hub,portal}:$hub_tag, agent $agent_tag"
 command -v kubectl >/dev/null || die "kubectl is needed"
 command -v openssl >/dev/null || die "openssl is needed"
 kube get --raw /readyz --request-timeout=15s >/dev/null || die "can't reach the cluster with kubectl${context:+ (context $context)}"
+if [[ "$expose" == traefik ]]; then
+	kube get crd ingressroutetcps.traefik.io >/dev/null 2>&1 || die "--expose traefik needs Traefik's CRDs (ingressroutetcps.traefik.io) in the cluster"
+fi
 
 # --- Namespace and secrets (created once, never replaced) --------------------
 step "Namespace $ns and secrets"
@@ -439,6 +497,9 @@ if [[ "$expose" == loadbalancer ]]; then
 		echo "  ! The Service gateway has no external address yet. Without a load balancer (MetalLB, a cloud),"
 		echo "    re-run with --expose hostport --node <node> --host <that node's IP>."
 	fi
+fi
+if [[ "$expose" == traefik ]]; then
+	echo "  Names        point $host and $pods_host at Traefik's address (DNS, or a hosts-file line)"
 fi
 echo "  Next         connect this cluster: portal Admin → Clusters → Add cluster, then run its install command"
 echo "               (docs/install-kubernetes.md)."
