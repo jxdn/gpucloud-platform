@@ -39,6 +39,7 @@ within a minute of the new agent starting.
 | `runtimeClassName` | none | Set only if your GPU setup needs one (for example `nvidia` with older GPU Operator versions). GPU Operator 26.x injects GPUs through CDI without one |
 | `podEgressAllowCidrs` | none | Internal ranges pods may reach, for example a dataset server `10.20.0.0/16` (at most 32). Everything internal is blocked by default |
 | `httpProxy`, `httpsProxy`, `noProxy` | none | Proxy settings put into every pod's environment, for clusters that reach the internet only through a proxy |
+| `tolerations` | none | Extra tolerations for GPU nodes with taints of their own, for example `borealis.ai/agent=true:NoSchedule` (at most 16). Added after the built-in `nvidia.com/gpu` one to every GPU pod and every GPU inference endpoint on the cluster. Each has a `key` (required), `operator` (`Exists` or `Equal`), `value` (only with `Equal`), `effect` (`NoSchedule`, `PreferNoSchedule`, `NoExecute`, or empty for all) and `tolerationSeconds` (only with `NoExecute`) |
 
 ```bash
 curl --cacert ca.pem -H "Authorization: Bearer $HUB_TOKEN" -X PUT \
@@ -50,6 +51,18 @@ curl --cacert ca.pem -H "Authorization: Bearer $HUB_TOKEN" -X PUT \
 The hub applies new settings with the cluster's next desired state: the egress list updates each user's
 NetworkPolicy. A pod's environment (the proxy settings) is set when its container starts, so restart a running pod to
 pick up proxy changes.
+
+For a GPU node tainted `borealis.ai/agent=true:NoSchedule`:
+
+```bash
+curl --cacert ca.pem -H "Authorization: Bearer $HUB_TOKEN" -X PUT \
+  -H 'Content-Type: application/json' \
+  -d '{"tolerations": [{"key": "borealis.ai/agent", "operator": "Equal", "value": "true", "effect": "NoSchedule"}]}' \
+  https://hub.example.org/api/v1/clusters/<cluster-id>/pod-settings
+```
+
+A PUT replaces all the settings, so send the other fields you set before as well. Changing the tolerations changes the
+pod template: running GPU pods are restarted once (their disk is kept) and GPU endpoints roll to new pods.
 
 ## Trying it without GPUs (fake GPU node)
 
